@@ -2,8 +2,12 @@ import { LLMClient } from '../llm/client.js';
 import { FsTool } from '../tools/fsTool.js';
 import { TerminalTool } from '../tools/terminalTool.js';
 import { GitTool } from '../tools/gitTool.js';
+import { SearchTool } from '../tools/searchTool.js';
 import { MemoryManager } from '../memory/memoryManager.js';
 import { Logger } from './logger.js';
+import { TokenManager } from './tokenManager.js';
+import { ProjectIndexer } from './indexer.js';
+import { Planner } from './planner.js';
 import { askConfirmation, showDiffAndConfirm } from './confirm.js';
 import { AnalyzerAgent } from '../agents/analyzer.js';
 import { GeneratorAgent } from '../agents/generator.js';
@@ -19,12 +23,16 @@ export class Orchestrator {
     this.llm = new LLMClient();
     this.memory = new MemoryManager(projectRoot);
     this.logger = new Logger(projectRoot);
+    this.tokenManager = new TokenManager();
+    this.indexer = new ProjectIndexer(projectRoot);
+    this.planner = new Planner(this);
 
     // Init tools
     this.tools = {
       fs: new FsTool(projectRoot),
       terminal: new TerminalTool(projectRoot),
       git: new GitTool(projectRoot),
+      search: new SearchTool(projectRoot),
     };
 
     // Init agents
@@ -44,7 +52,6 @@ export class Orchestrator {
     });
   }
 
-  // Analyse la requete utilisateur et determine l'agent + action
   async routeRequest(command) {
     const routing = {
       explain: { agent: 'analyzer', action: 'explain' },
@@ -55,10 +62,6 @@ export class Orchestrator {
       diagnose: { agent: 'debugger', action: 'diagnose' },
       read: { agent: 'fileManager', action: 'read' },
       write: { agent: 'fileManager', action: 'write' },
-      // Phase 2 : commandes avancees
-      ask: null,
-      run: null,
-      apply: null,
     };
 
     return routing[command] || null;
@@ -67,16 +70,13 @@ export class Orchestrator {
   async handleCommand(command, args = [], options = {}) {
     const startTime = Date.now();
 
-    // Commandes speciales Phase 2
-    if (command === 'ask') {
-      return this.handleFreeInput(args.join(' '));
-    }
-    if (command === 'run') {
-      return this.handleRun(args, options);
-    }
-    if (command === 'apply') {
-      return this.handleApply(args, options);
-    }
+    // Commandes speciales
+    if (command === 'ask') return this.handleFreeInput(args.join(' '));
+    if (command === 'run') return this.handleRun(args, options);
+    if (command === 'apply') return this.handleApply(args, options);
+    if (command === 'index') return this.handleIndex();
+    if (command === 'search') return this.handleSearch(args, options);
+    if (command === 'plan') return this.handlePlan(args, options);
 
     const route = await this.routeRequest(command);
 
@@ -87,7 +87,6 @@ export class Orchestrator {
     const agent = this.agents[route.agent];
     const task = this._buildTask(route.action, args, options);
 
-    // Log
     await this.logger.info('Orchestrator', `Commande: ${command}`, { agent: route.agent, args });
 
     this.memory.addShortTerm({
@@ -99,7 +98,6 @@ export class Orchestrator {
     const result = await agent.execute(task);
     const duration = Date.now() - startTime;
 
-    // Log agent action
     await this.logger.logAgentAction(route.agent, command, args, result, duration);
 
     this.memory.addShortTerm({
@@ -112,7 +110,76 @@ export class Orchestrator {
     return result;
   }
 
-  // Pipeline multi-agents : enchaine analyse -> generation -> application
+  // Phase 3 : Indexation du projet complet
+  async handleIndex() {
+    await this.logger.info('Indexer', 'Indexation du projet...');
+    const index = await this.indexer.buildIndex();
+    await this.memory.saveIndex(index);
+
+    // Sauvegarder un resume dans la memoire projet
+    this.memory.setProjectInfo('lastIndexAt', new Date().toISOString());
+    this.memory.setProjectInfo('totalFiles', index.stats.totalFiles);
+    this.memory.setProjectInfo('technologies', Object.keys(index.stats.byExtension));
+    await this.memory.save();
+
+    return {
+      agent: 'Indexer',
+      status: 'SUCCESS',
+      data: {
+        type: 'index',
+        stats: index.stats,
+        summary: this.indexer.buildTextSummary(),
+      },
+    };
+  }
+
+  // Phase 3 : Recherche dans tout le projet
+  async handleSearch(args, options = {}) {
+    const query = args.join(' ');
+    if (!query) {
+      return { agent: 'Search', status: 'FAILED', error: 'Requete de recherche vide' };
+    }
+
+    await this.logger.info('Search', `Recherche: "${query}"`);
+
+    // Recherche dans les fichiers
+    const fileResults = await this.tools.search.searchInFiles(query, options);
+
+    // Si on a un index, chercher aussi dans les structures
+    let indexResults = [];
+    if (this.memory.fileIndex) {
+      indexResults = this.indexer.findRelevantFiles(query);
+    }
+
+    return {
+      agent: 'Search',
+      status: 'SUCCESS',
+      data: {
+        type: 'search',
+        query,
+        codeMatches: fileResults,
+        indexMatches: indexResults.slice(0, 10),
+      },
+    };
+  }
+
+  // Phase 3 : Plan-then-execute
+  async handlePlan(args, options = {}) {
+    const request = args.join(' ');
+    if (!request) {
+      return { agent: 'Planner', status: 'FAILED', error: 'Description du plan requise' };
+    }
+
+    // Utiliser l'index du projet comme contexte si disponible
+    let projectSummary = '';
+    if (this.memory.fileIndex) {
+      projectSummary = this.indexer.buildTextSummary();
+    }
+
+    return this.planner.planAndExecute(request, projectSummary);
+  }
+
+  // Pipeline multi-agents
   async handlePipeline(steps) {
     await this.logger.info('Orchestrator', `Pipeline demarre avec ${steps.length} etapes`);
 
@@ -123,7 +190,6 @@ export class Orchestrator {
       const step = steps[i];
       await this.logger.info('Orchestrator', `Etape ${i + 1}/${steps.length}: ${step.command}`);
 
-      // Injecte le contexte des etapes precedentes
       if (context) {
         step.options = { ...step.options, context };
       }
@@ -141,7 +207,6 @@ export class Orchestrator {
         };
       }
 
-      // Construit le contexte pour l'etape suivante
       context += `\n--- Resultat etape ${i + 1} (${step.command}) ---\n`;
       context += JSON.stringify(result.data, null, 2).slice(0, 2000);
     }
@@ -149,15 +214,11 @@ export class Orchestrator {
     return {
       agent: 'Orchestrator',
       status: 'SUCCESS',
-      data: {
-        type: 'pipeline',
-        stepsCompleted: results.length,
-        results,
-      },
+      data: { type: 'pipeline', stepsCompleted: results.length, results },
     };
   }
 
-  // Commande "run" : execute une commande terminal avec securite
+  // Commande "run"
   async handleRun(args, options = {}) {
     const command = args.join(' ');
 
@@ -187,7 +248,7 @@ export class Orchestrator {
     };
   }
 
-  // Commande "apply" : ecrit du code genere dans un fichier avec confirmation
+  // Commande "apply"
   async handleApply(args, options = {}) {
     const filePath = args[0];
     const code = options.code || options.content;
@@ -196,7 +257,6 @@ export class Orchestrator {
       return { agent: 'Orchestrator', status: 'FAILED', error: 'Fichier et code requis pour apply' };
     }
 
-    // Dry run : montre le diff sans appliquer
     let oldContent = '';
     try {
       const existing = await this.tools.fs.readFile(filePath);
@@ -219,7 +279,6 @@ export class Orchestrator {
       };
     }
 
-    // Confirmation avec diff
     if (!this.autoConfirm) {
       const confirmed = await showDiffAndConfirm(filePath, oldContent, code);
       if (!confirmed) {
@@ -237,14 +296,24 @@ export class Orchestrator {
     };
   }
 
-  // Gere une requete en langage naturel
+  // Requete en langage naturel
   async handleFreeInput(input, extra = '') {
     const fullInput = extra ? `${input} ${extra}` : input;
+
+    // Enrichir le contexte avec l'index projet si disponible
+    const memCtx = this.memory.buildContext();
+    let projectContext = memCtx.summary;
+    if (this.memory.fileIndex) {
+      projectContext += '\n' + this.indexer.buildTextSummary();
+    }
 
     const prompt = `Tu es l'orchestrateur de Codapp. L'utilisateur demande:
 "${fullInput}"
 
-Les commandes disponibles sont: explain, scan, create, refactor, fix, diagnose, read, run.
+Contexte du projet:
+${projectContext}
+
+Les commandes disponibles sont: explain, scan, create, refactor, fix, diagnose, read, run, search, index, plan.
 
 Determine:
 1. La commande la plus adaptee
@@ -269,17 +338,12 @@ Reponds uniquement en JSON:
       // Fallback
     }
 
-    const context = this.memory.buildContext();
-    const response = await this.llm.ask(fullInput, `Tu es Codapp, un assistant developpeur IA. Contexte: ${context.summary}`);
+    const response = await this.llm.ask(fullInput, `Tu es Codapp, un assistant developpeur IA. Contexte: ${projectContext}`);
 
     return {
       agent: 'Orchestrator',
       status: 'SUCCESS',
-      data: {
-        type: 'chat',
-        response: response.content,
-        usage: response.usage,
-      },
+      data: { type: 'chat', response: response.content, usage: response.usage },
     };
   }
 

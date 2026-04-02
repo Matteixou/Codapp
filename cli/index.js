@@ -4,7 +4,7 @@ import { Orchestrator } from '../core/orchestrator.js';
 import { resolve } from 'path';
 import { createInterface } from 'readline';
 
-const VERSION = '2.0.0';
+const VERSION = '3.0.0';
 
 function createCLI() {
   program
@@ -79,6 +79,30 @@ function createCLI() {
       await runCommand('run', command);
     });
 
+  // Phase 3 : codapp index
+  program
+    .command('index')
+    .description('Indexer le projet complet (structure, dependances, modules)')
+    .action(async () => {
+      await runCommand('index', []);
+    });
+
+  // Phase 3 : codapp search <query...>
+  program
+    .command('search <query...>')
+    .description('Rechercher dans tout le projet')
+    .action(async (query) => {
+      await runCommand('search', query);
+    });
+
+  // Phase 3 : codapp plan <description...>
+  program
+    .command('plan <description...>')
+    .description('Creer et executer un plan d\'action multi-etapes')
+    .action(async (description) => {
+      await runCommand('plan', description);
+    });
+
   // codapp chat
   program
     .command('chat')
@@ -131,7 +155,7 @@ async function interactiveMode() {
   const globalOpts = getGlobalOptions();
 
   console.log(chalk.bold.cyan('\n🚀 Codapp — Mode interactif'));
-  console.log(chalk.gray('Commandes: explain, scan, create, refactor, fix, diagnose, ask, run'));
+  console.log(chalk.gray('Commandes: explain, scan, create, refactor, fix, diagnose, ask, run, index, search, plan'));
   console.log(chalk.gray('Tapez votre demande ou "exit" pour quitter.\n'));
 
   if (globalOpts.dryRun) {
@@ -168,13 +192,13 @@ async function interactiveMode() {
         const cmd = parts[0];
         const cmdArgs = parts.slice(1);
 
-        const knownCmds = ['explain', 'scan', 'create', 'refactor', 'fix', 'diagnose', 'read', 'ask', 'run'];
+        const knownCmds = ['explain', 'scan', 'create', 'refactor', 'fix', 'diagnose', 'read', 'ask', 'run', 'index', 'search', 'plan'];
 
         let result;
         if (knownCmds.includes(cmd)) {
-          const resolvedArgs = ['run', 'ask', 'create'].includes(cmd)
+          const resolvedArgs = ['run', 'ask', 'create', 'search', 'plan'].includes(cmd)
             ? cmdArgs
-            : cmdArgs.map((a) => resolve(a));
+            : cmd === 'index' ? [] : cmdArgs.map((a) => resolve(a));
           result = await orchestrator.handleCommand(cmd, resolvedArgs);
         } else {
           result = await orchestrator.handleFreeInput(trimmed);
@@ -205,6 +229,9 @@ Commandes disponibles:
   diagnose <fichier>           Diagnostiquer
   ask <question>               Question libre
   run <commande>               Executer une commande terminal
+  index                        Indexer le projet complet
+  search <terme>               Rechercher dans le code
+  plan <description>           Plan multi-etapes avec validation
   help                         Afficher cette aide
   exit                         Quitter
 `));
@@ -252,6 +279,41 @@ function displayResult(result) {
   // Apply
   if (data.type === 'apply') {
     console.log(chalk.green(`\n✅ Fichier ecrit: ${data.file}`));
+    return;
+  }
+
+  // Index
+  if (data.type === 'index') {
+    console.log(chalk.cyan('\n📊 Index du projet:'));
+    console.log(chalk.white(data.summary));
+    return;
+  }
+
+  // Search
+  if (data.type === 'search') {
+    const cm = data.codeMatches;
+    console.log(chalk.cyan(`\n🔍 Recherche: "${data.query}" — ${cm.totalMatches} resultats dans ${cm.filesMatched} fichiers`));
+    for (const file of cm.results.slice(0, 10)) {
+      console.log(chalk.yellow(`\n  📄 ${file.file} (${file.matchCount} match)`));
+      for (const m of file.matches.slice(0, 3)) {
+        console.log(chalk.gray(`    L${m.line}: `) + chalk.white(m.content));
+      }
+    }
+    if (data.indexMatches?.length) {
+      console.log(chalk.cyan('\n  Fichiers pertinents (index):'));
+      for (const f of data.indexMatches) {
+        console.log(chalk.gray(`    ${f.path} (score: ${f.score})`));
+      }
+    }
+    return;
+  }
+
+  // Plan execution
+  if (data.type === 'plan-execution') {
+    const s = data.summary;
+    console.log(chalk.cyan(`\n📋 Plan termine: ${s.succeeded}/${s.total} etapes reussies`));
+    if (s.failed) console.log(chalk.red(`  ${s.failed} echouee(s)`));
+    if (s.skipped) console.log(chalk.yellow(`  ${s.skipped} ignoree(s)`));
     return;
   }
 
