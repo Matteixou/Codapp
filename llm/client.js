@@ -24,6 +24,7 @@ export class LLMClient {
       temperature: options.temperature ?? this.temperature,
     };
 
+    const startTime = Date.now();
     const response = await fetch(`${this.baseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
@@ -40,11 +41,13 @@ export class LLMClient {
 
     const data = await response.json();
     const content = data.choices?.[0]?.message?.content || '';
+    const durationMs = Date.now() - startTime;
 
     return {
       content,
       model: data.model,
       usage: data.usage,
+      durationMs,
     };
   }
 
@@ -55,6 +58,17 @@ export class LLMClient {
       messages.push({ role: 'system', content: systemPrompt });
     }
     messages.push({ role: 'user', content: prompt });
+    return this.chat(messages);
+  }
+
+  // Envoie un prompt avec historique de conversation
+  async chatWithHistory(history, userMessage, systemPrompt = '') {
+    const messages = [];
+    if (systemPrompt) {
+      messages.push({ role: 'system', content: systemPrompt });
+    }
+    messages.push(...history);
+    messages.push({ role: 'user', content: userMessage });
     return this.chat(messages);
   }
 }

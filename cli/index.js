@@ -4,13 +4,15 @@ import { Orchestrator } from '../core/orchestrator.js';
 import { resolve } from 'path';
 import { createInterface } from 'readline';
 
-const VERSION = '1.0.0';
+const VERSION = '2.0.0';
 
 function createCLI() {
   program
     .name('codapp')
     .description(chalk.bold('🚀 Codapp — Developpeur IA autonome'))
-    .version(VERSION);
+    .version(VERSION)
+    .option('--dry-run', 'Simuler les modifications sans les appliquer')
+    .option('--yes', 'Accepter automatiquement toutes les confirmations');
 
   // codapp explain <file>
   program
@@ -61,6 +63,22 @@ function createCLI() {
       await runCommand('diagnose', [resolve(file)]);
     });
 
+  // Phase 2 : codapp ask <question...>
+  program
+    .command('ask <question...>')
+    .description('Poser une question en langage naturel')
+    .action(async (question) => {
+      await runCommand('ask', question);
+    });
+
+  // Phase 2 : codapp run <command...>
+  program
+    .command('run <command...>')
+    .description('Executer une commande terminal (avec confirmation)')
+    .action(async (command) => {
+      await runCommand('run', command);
+    });
+
   // codapp chat
   program
     .command('chat')
@@ -77,13 +95,26 @@ function createCLI() {
   return program;
 }
 
+function getGlobalOptions() {
+  const opts = program.opts();
+  return {
+    dryRun: opts.dryRun || false,
+    autoConfirm: opts.yes || false,
+  };
+}
+
 async function runCommand(command, args, options = {}) {
   const spinner = createSpinner();
-  spinner.start(`Agent en cours...`);
+  spinner.start('Agent en cours...');
 
   try {
-    const orchestrator = new Orchestrator(process.cwd());
+    const globalOpts = getGlobalOptions();
+    const orchestrator = new Orchestrator(process.cwd(), globalOpts);
     await orchestrator.init();
+
+    if (globalOpts.dryRun) {
+      console.log(chalk.yellow('\n🔍 Mode DRY RUN — aucune modification ne sera appliquee'));
+    }
 
     const result = await orchestrator.handleCommand(command, args, options);
     spinner.stop();
@@ -97,10 +128,17 @@ async function runCommand(command, args, options = {}) {
 }
 
 async function interactiveMode() {
+  const globalOpts = getGlobalOptions();
+
   console.log(chalk.bold.cyan('\n🚀 Codapp — Mode interactif'));
+  console.log(chalk.gray('Commandes: explain, scan, create, refactor, fix, diagnose, ask, run'));
   console.log(chalk.gray('Tapez votre demande ou "exit" pour quitter.\n'));
 
-  const orchestrator = new Orchestrator(process.cwd());
+  if (globalOpts.dryRun) {
+    console.log(chalk.yellow('🔍 Mode DRY RUN actif\n'));
+  }
+
+  const orchestrator = new Orchestrator(process.cwd(), globalOpts);
   await orchestrator.init();
 
   const rl = createInterface({
@@ -117,21 +155,27 @@ async function interactiveMode() {
         rl.close();
         return;
       }
+      if (trimmed === 'help') {
+        showHelp();
+        return prompt();
+      }
 
       const spinner = createSpinner();
       spinner.start('Reflexion...');
 
       try {
-        // Parse la commande si elle correspond a une commande connue
         const parts = trimmed.split(/\s+/);
         const cmd = parts[0];
         const cmdArgs = parts.slice(1);
 
-        const knownCmds = ['explain', 'scan', 'create', 'refactor', 'fix', 'diagnose', 'read'];
+        const knownCmds = ['explain', 'scan', 'create', 'refactor', 'fix', 'diagnose', 'read', 'ask', 'run'];
 
         let result;
         if (knownCmds.includes(cmd)) {
-          result = await orchestrator.handleCommand(cmd, cmdArgs.map((a) => resolve(a)));
+          const resolvedArgs = ['run', 'ask', 'create'].includes(cmd)
+            ? cmdArgs
+            : cmdArgs.map((a) => resolve(a));
+          result = await orchestrator.handleCommand(cmd, resolvedArgs);
         } else {
           result = await orchestrator.handleFreeInput(trimmed);
         }
@@ -150,6 +194,22 @@ async function interactiveMode() {
   prompt();
 }
 
+function showHelp() {
+  console.log(chalk.cyan(`
+Commandes disponibles:
+  explain <fichier>            Analyser un fichier
+  scan [dossier]               Scanner un projet
+  create <description>         Generer du code
+  refactor <fichier> <desc>    Refactoriser
+  fix [fichier] [-l log]       Corriger une erreur
+  diagnose <fichier>           Diagnostiquer
+  ask <question>               Question libre
+  run <commande>               Executer une commande terminal
+  help                         Afficher cette aide
+  exit                         Quitter
+`));
+}
+
 function displayResult(result) {
   if (!result) return;
 
@@ -164,6 +224,38 @@ function displayResult(result) {
   const data = result.data;
   if (!data) return;
 
+  // Dry run
+  if (data.type === 'dry-run') {
+    console.log(chalk.yellow(`\n🔍 [DRY RUN] ${data.message}`));
+    if (data.command) console.log(chalk.gray(`Commande: ${data.command}`));
+    if (data.file) console.log(chalk.gray(`Fichier: ${data.file}`));
+    return;
+  }
+
+  // Pipeline
+  if (data.type === 'pipeline') {
+    console.log(chalk.cyan(`\n🔗 Pipeline: ${data.stepsCompleted} etapes completees`));
+    data.results.forEach((r, i) => {
+      const color = r.status === 'SUCCESS' ? chalk.green : chalk.red;
+      console.log(color(`  ${i + 1}. [${r.agent}] ${r.status}`));
+    });
+    return;
+  }
+
+  // Run
+  if (data.type === 'run') {
+    if (data.stdout) console.log(chalk.white(`\n${data.stdout}`));
+    if (data.stderr) console.log(chalk.yellow(data.stderr));
+    return;
+  }
+
+  // Apply
+  if (data.type === 'apply') {
+    console.log(chalk.green(`\n✅ Fichier ecrit: ${data.file}`));
+    return;
+  }
+
+  // Resultats standards
   if (data.analysis) {
     console.log(chalk.white(`\n${data.analysis}`));
   } else if (data.response) {
