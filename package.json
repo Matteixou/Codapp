@@ -1,0 +1,20 @@
+{
+  "name": "codapp",
+  "version": "1.0.0",
+  "description": "Codapp — AI-powered autonomous developer assistant",
+  "type": "module",
+  "main": "cli/index.js",
+  "bin": {
+    "codapp": "./bin/codapp.js"
+  },
+  "scripts": {
+    "start": "node bin/codapp.js",
+    "dev": "node --watch bin/codapp.js"
+  },
+  "keywords": ["ai", "developer", "assistant", "code", "agent"],
+  "license": "MIT",
+  "dependencies": {
+    "chalk": "^5.3.0",
+    "commander": "^12.0.0"
+  }
+}
