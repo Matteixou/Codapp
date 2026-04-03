@@ -8,6 +8,7 @@ import { Logger } from './logger.js';
 import { TokenManager } from './tokenManager.js';
 import { ProjectIndexer } from './indexer.js';
 import { Planner } from './planner.js';
+import { AutonomousMode } from './autonomous.js';
 import { askConfirmation, showDiffAndConfirm } from './confirm.js';
 import { AnalyzerAgent } from '../agents/analyzer.js';
 import { GeneratorAgent } from '../agents/generator.js';
@@ -26,6 +27,7 @@ export class Orchestrator {
     this.tokenManager = new TokenManager();
     this.indexer = new ProjectIndexer(projectRoot);
     this.planner = new Planner(this);
+    this.autonomous = new AutonomousMode(this);
 
     // Init tools
     this.tools = {
@@ -77,6 +79,7 @@ export class Orchestrator {
     if (command === 'index') return this.handleIndex();
     if (command === 'search') return this.handleSearch(args, options);
     if (command === 'plan') return this.handlePlan(args, options);
+    if (command === 'watch') return this.handleWatch(options);
 
     const route = await this.routeRequest(command);
 
@@ -293,6 +296,16 @@ export class Orchestrator {
       agent: 'Orchestrator',
       status: 'SUCCESS',
       data: { type: 'apply', file: filePath, written: true },
+    };
+  }
+
+  // Phase 4 : Mode autonome
+  async handleWatch(options = {}) {
+    await this.autonomous.start(options);
+    return {
+      agent: 'Autonomous',
+      status: 'SUCCESS',
+      data: { type: 'watch', message: 'Mode autonome termine' },
     };
   }
 

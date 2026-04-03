@@ -4,7 +4,7 @@ import { Orchestrator } from '../core/orchestrator.js';
 import { resolve } from 'path';
 import { createInterface } from 'readline';
 
-const VERSION = '3.0.0';
+const VERSION = '4.0.0';
 
 function createCLI() {
   program
@@ -103,6 +103,15 @@ function createCLI() {
       await runCommand('plan', description);
     });
 
+  // Phase 4 : codapp watch
+  program
+    .command('watch')
+    .description('Mode autonome — surveille les fichiers et detecte les problemes')
+    .option('--auto-fix', 'Appliquer les corrections automatiquement')
+    .action(async (options) => {
+      await runCommand('watch', [], { autoFix: options.autoFix || false });
+    });
+
   // codapp chat
   program
     .command('chat')
@@ -155,7 +164,7 @@ async function interactiveMode() {
   const globalOpts = getGlobalOptions();
 
   console.log(chalk.bold.cyan('\n🚀 Codapp — Mode interactif'));
-  console.log(chalk.gray('Commandes: explain, scan, create, refactor, fix, diagnose, ask, run, index, search, plan'));
+  console.log(chalk.gray('Commandes: explain, scan, create, refactor, fix, diagnose, ask, run, index, search, plan, watch'));
   console.log(chalk.gray('Tapez votre demande ou "exit" pour quitter.\n'));
 
   if (globalOpts.dryRun) {
@@ -192,7 +201,7 @@ async function interactiveMode() {
         const cmd = parts[0];
         const cmdArgs = parts.slice(1);
 
-        const knownCmds = ['explain', 'scan', 'create', 'refactor', 'fix', 'diagnose', 'read', 'ask', 'run', 'index', 'search', 'plan'];
+        const knownCmds = ['explain', 'scan', 'create', 'refactor', 'fix', 'diagnose', 'read', 'ask', 'run', 'index', 'search', 'plan', 'watch'];
 
         let result;
         if (knownCmds.includes(cmd)) {
@@ -232,6 +241,7 @@ Commandes disponibles:
   index                        Indexer le projet complet
   search <terme>               Rechercher dans le code
   plan <description>           Plan multi-etapes avec validation
+  watch                        Mode autonome (surveillance)
   help                         Afficher cette aide
   exit                         Quitter
 `));

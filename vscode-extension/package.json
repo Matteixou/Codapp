@@ -1,0 +1,98 @@
+{
+  "name": "codapp-vscode",
+  "displayName": "Codapp — AI Developer Assistant",
+  "description": "Extension VS Code pour Codapp, assistant developpeur IA autonome",
+  "version": "1.0.0",
+  "publisher": "codapp",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": ["Other", "Programming Languages"],
+  "activationEvents": [],
+  "main": "./src/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "codapp.explain",
+        "title": "Codapp: Expliquer ce fichier"
+      },
+      {
+        "command": "codapp.fix",
+        "title": "Codapp: Corriger ce fichier"
+      },
+      {
+        "command": "codapp.diagnose",
+        "title": "Codapp: Diagnostiquer ce fichier"
+      },
+      {
+        "command": "codapp.refactor",
+        "title": "Codapp: Refactoriser ce fichier"
+      },
+      {
+        "command": "codapp.create",
+        "title": "Codapp: Generer du code"
+      },
+      {
+        "command": "codapp.scan",
+        "title": "Codapp: Scanner le projet"
+      },
+      {
+        "command": "codapp.index",
+        "title": "Codapp: Indexer le projet"
+      },
+      {
+        "command": "codapp.search",
+        "title": "Codapp: Rechercher dans le projet"
+      },
+      {
+        "command": "codapp.ask",
+        "title": "Codapp: Poser une question"
+      }
+    ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "codapp.explain",
+          "group": "codapp@1"
+        },
+        {
+          "command": "codapp.fix",
+          "group": "codapp@2"
+        },
+        {
+          "command": "codapp.diagnose",
+          "group": "codapp@3"
+        },
+        {
+          "command": "codapp.refactor",
+          "group": "codapp@4"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "codapp.explain",
+          "group": "codapp@1"
+        },
+        {
+          "command": "codapp.diagnose",
+          "group": "codapp@2"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Codapp",
+      "properties": {
+        "codapp.apiKey": {
+          "type": "string",
+          "default": "",
+          "description": "Cle API Mistral AI"
+        },
+        "codapp.model": {
+          "type": "string",
+          "default": "mistral-small-latest",
+          "description": "Modele LLM a utiliser"
+        }
+      }
+    }
+  }
+}
