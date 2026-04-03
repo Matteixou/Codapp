@@ -245,6 +245,33 @@ body {
 }
 .secondary-btn:hover { border-color: var(--red); color: var(--red); }
 
+/* ---- Model select ---- */
+.model-select {
+  flex: 1;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text-primary);
+  padding: 6px 10px;
+  font-size: 13px;
+  font-family: var(--font-sans);
+  outline: none;
+  cursor: pointer;
+  transition: border-color var(--transition);
+}
+.model-select:focus { border-color: var(--accent); }
+.model-select option { background: var(--bg-surface); }
+
+.model-info {
+  font-size: 11px;
+  padding: 4px 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.provider-badge { color: var(--text-secondary); }
+.provider-error  { color: var(--yellow); }
+
 /* ---- Primary button ---- */
 .primary-btn {
   padding: 6px 14px;

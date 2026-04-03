@@ -3,7 +3,7 @@ export default {
     provider: 'mistral',
     model: 'mistral-small-latest',
     apiKey: process.env.MISTRAL_API_KEY || '',
-    baseUrl: 'https://api.mistral.ai/v1',
+    baseUrl: process.env.CODAPP_BASE_URL || 'https://api.mistral.ai/v1',
     maxTokens: 4096,
     temperature: 0.3,
   },

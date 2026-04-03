@@ -40,9 +40,12 @@ const configPanel  = $('config-panel');
 const configToggle = $('config-toggle');
 const apiKeyInput  = $('api-key-input');
 const rootInput    = $('root-input');
-const saveConfigBtn = $('save-config-btn');
-const applyRootBtn  = $('apply-root-btn');
-const agentLabel   = $('current-agent-label');
+const saveConfigBtn  = $('save-config-btn');
+const applyRootBtn   = $('apply-root-btn');
+const modelSelect    = $('model-select');
+const applyModelBtn  = $('apply-model-btn');
+const modelInfo      = $('model-info');
+const agentLabel     = $('current-agent-label');
 const clearChatBtn = $('clear-chat-btn');
 const refreshTree  = $('refresh-tree');
 
@@ -799,8 +802,56 @@ function shortPath(p) {
 }
 
 // ============================================================
+// Sélecteur de modèle
+// ============================================================
+async function loadModels() {
+  try {
+    const data = await fetch('/api/models').then(r => r.json());
+    if (!data.ok || !modelSelect) return;
+
+    modelSelect.innerHTML = '';
+    const currentModel = localStorage.getItem('codapp_model') || '';
+
+    for (const m of data.models) {
+      const opt = document.createElement('option');
+      opt.value = m.id;
+      opt.textContent = m.name || m.id;
+      if (m.size) opt.textContent += ` — ${m.size}`;
+      if (m.id === currentModel) opt.selected = true;
+      modelSelect.appendChild(opt);
+    }
+
+    // Afficher les infos sur le provider
+    if (modelInfo) {
+      const icon = data.provider === 'ollama' ? '🟢 Ollama (local, gratuit, illimité)' : '🔵 Mistral API (payant à la consommation)';
+      modelInfo.innerHTML = `<span class="provider-badge">${icon}</span>`;
+      if (data.error) modelInfo.innerHTML += `<span class="provider-error"> — ${escapeHtml(data.error)}</span>`;
+    }
+  } catch { /* ignore */ }
+}
+
+applyModelBtn?.addEventListener('click', () => {
+  const model = modelSelect?.value;
+  if (!model) return;
+  localStorage.setItem('codapp_model', model);
+  // Envoyer au serveur via une commande config
+  fetch('/api/set-model', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model }),
+  }).catch(() => {});
+  applyModelBtn.textContent = '✓ Appliqué';
+  setTimeout(() => { applyModelBtn.textContent = 'Appliquer'; }, 2000);
+
+  // Mettre à jour le badge dans le topbar
+  agentLabel.textContent = `Modèle : ${model}`;
+  setTimeout(() => { agentLabel.textContent = 'Assistant IA'; }, 3000);
+});
+
+// ============================================================
 // Init
 // ============================================================
 connectWS();
 loadStatus();
 loadFileTree();
+loadModels();

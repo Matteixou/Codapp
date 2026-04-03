@@ -89,8 +89,13 @@
       <!-- Config panel (hidden by default) -->
       <div id="config-panel" class="config-panel hidden">
         <div class="config-row">
+          <label for="model-select">Modèle IA</label>
+          <select id="model-select" class="model-select"></select>
+          <button id="apply-model-btn" class="primary-btn">Appliquer</button>
+        </div>
+        <div class="config-row">
           <label for="api-key-input">Clé API Mistral</label>
-          <input type="password" id="api-key-input" placeholder="sk-..." autocomplete="off" />
+          <input type="password" id="api-key-input" placeholder="sk-... (inutile avec Ollama)" autocomplete="off" />
           <button id="save-config-btn" class="primary-btn">Sauvegarder</button>
         </div>
         <div class="config-row">
@@ -98,6 +103,7 @@
           <input type="text" id="root-input" placeholder="/chemin/vers/projet" />
           <button id="apply-root-btn" class="primary-btn">Appliquer</button>
         </div>
+        <div id="model-info" class="model-info"></div>
       </div>
 
       <!-- Chat messages -->

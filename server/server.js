@@ -7,6 +7,7 @@ import { readdir, stat } from 'fs/promises';
 import { Orchestrator } from '../core/orchestrator.js';
 import { AgentLoop } from '../core/agentLoop.js';
 import { resolveApiKey } from '../core/configManager.js';
+import { isOllama } from '../core/modelProfiles.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const FRONTEND_DIR = join(__dirname, '..', 'frontend');
@@ -128,6 +129,38 @@ app.get('/api/files', async (req, res) => {
   }
 });
 
+// GET /api/models — liste les modèles disponibles (Ollama ou modèles Mistral connus)
+app.get('/api/models', async (req, res) => {
+  const baseUrl = process.env.CODAPP_BASE_URL || 'https://api.mistral.ai/v1';
+
+  if (isOllama(baseUrl)) {
+    // Interroger l'API Ollama locale
+    try {
+      const r = await fetch('http://localhost:11434/api/tags');
+      if (!r.ok) throw new Error('Ollama non accessible');
+      const data = await r.json();
+      const models = (data.models || []).map(m => ({
+        id:   m.name,
+        name: m.name,
+        size: m.size ? Math.round(m.size / 1e9 * 10) / 10 + ' Go' : '?',
+        local: true,
+      }));
+      return res.json({ ok: true, provider: 'ollama', models });
+    } catch {
+      return res.json({ ok: true, provider: 'ollama', models: [], error: 'Ollama non démarré — lance : ollama serve' });
+    }
+  }
+
+  // Modèles Mistral connus
+  const mistralModels = [
+    { id: 'mistral-small-latest',  name: 'Mistral Small (rapide)',    local: false },
+    { id: 'mistral-medium-latest', name: 'Mistral Medium (équilibré)', local: false },
+    { id: 'codestral-latest',      name: 'Codestral (code)',           local: false },
+    { id: 'mistral-large-latest',  name: 'Mistral Large (puissant)',   local: false },
+  ];
+  res.json({ ok: true, provider: 'mistral', models: mistralModels });
+});
+
 // GET /api/memory — current memory context
 app.get('/api/memory', async (req, res) => {
   const root = req.query.root ? resolve(req.query.root) : process.cwd();
@@ -212,6 +245,16 @@ app.post('/api/agent', async (req, res) => {
       broadcast(wss, { type: 'agent_error', taskId, error: err.message });
     }
   })();
+});
+
+// POST /api/set-model — changer le modèle actif à chaud
+app.post('/api/set-model', (req, res) => {
+  const { model } = req.body;
+  if (!model) return res.status(400).json({ error: 'model requis' });
+  process.env.CODAPP_MODEL = model;
+  // Vider le cache des orchestrateurs pour forcer la recréation avec le nouveau modèle
+  orchestrators.clear();
+  res.json({ ok: true, model });
 });
 
 // WebSocket connection
