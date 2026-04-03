@@ -3,8 +3,8 @@ import config from '../config/default.js';
 export class LLMClient {
   constructor(options = {}) {
     this.provider = options.provider || config.llm.provider;
-    this.model = options.model || config.llm.model;
-    this.apiKey = options.apiKey || config.llm.apiKey;
+    this.model = options.model || process.env.CODAPP_MODEL || config.llm.model;
+    this.apiKey = options.apiKey || process.env.MISTRAL_API_KEY || config.llm.apiKey;
     this.baseUrl = options.baseUrl || config.llm.baseUrl;
     this.maxTokens = options.maxTokens || config.llm.maxTokens;
     this.temperature = options.temperature ?? config.llm.temperature;
@@ -13,7 +13,10 @@ export class LLMClient {
   async chat(messages, options = {}) {
     if (!this.apiKey) {
       throw new Error(
-        'Cle API manquante. Definissez MISTRAL_API_KEY dans votre environnement.'
+        'Cle API manquante.\n' +
+        '  Option 1 : codapp config --key VOTRE_CLE\n' +
+        '  Option 2 : export MISTRAL_API_KEY=votre_cle\n' +
+        '  Option 3 : ajoutez MISTRAL_API_KEY=votre_cle dans un fichier .env'
       );
     }
 

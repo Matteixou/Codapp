@@ -3,6 +3,13 @@ import chalk from 'chalk';
 import { Orchestrator } from '../core/orchestrator.js';
 import { resolve } from 'path';
 import { createInterface } from 'readline';
+import {
+  loadGlobalConfig,
+  saveGlobalConfig,
+  resolveApiKey,
+  resolveModel,
+  GLOBAL_CONFIG_FILE,
+} from '../core/configManager.js';
 
 const VERSION = '4.0.0';
 
@@ -103,6 +110,32 @@ function createCLI() {
       await runCommand('plan', description);
     });
 
+  // V2 : codapp test <file>
+  program
+    .command('test <file>')
+    .description('Generer des tests unitaires pour un fichier')
+    .option('-i, --instructions <text>', 'Instructions specifiques')
+    .action(async (file, options) => {
+      await runCommand('test', [resolve(file)], { description: options.instructions || '' });
+    });
+
+  // V2 : codapp optimize <file>
+  program
+    .command('optimize <file>')
+    .description('Optimiser le code d\'un fichier')
+    .option('-f, --focus <area>', 'Focus : performance, lisibilite, securite')
+    .action(async (file, options) => {
+      await runCommand('optimize', [resolve(file)], { description: options.focus || '' });
+    });
+
+  // V2 : codapp audit [dir]
+  program
+    .command('audit [dir]')
+    .description('Audit de performance sur le projet entier')
+    .action(async (dir) => {
+      await runCommand('audit', [resolve(dir || '.')]);
+    });
+
   // Phase 4 : codapp watch
   program
     .command('watch')
@@ -110,6 +143,18 @@ function createCLI() {
     .option('--auto-fix', 'Appliquer les corrections automatiquement')
     .action(async (options) => {
       await runCommand('watch', [], { autoFix: options.autoFix || false });
+    });
+
+  // codapp config
+  program
+    .command('config')
+    .description('Configurer Codapp (cle API, modele...)')
+    .option('--key <apiKey>', 'Definir la cle API Mistral')
+    .option('--model <model>', 'Definir le modele LLM')
+    .option('--show', 'Afficher la configuration actuelle')
+    .option('--reset', 'Reinitialiser la configuration')
+    .action(async (options) => {
+      await handleConfig(options);
     });
 
   // codapp chat
@@ -136,12 +181,45 @@ function getGlobalOptions() {
   };
 }
 
+async function handleConfig(options) {
+  if (options.reset) {
+    await saveGlobalConfig({});
+    console.log(chalk.green('✔ Configuration reinitalisee'));
+    return;
+  }
+
+  const config = await loadGlobalConfig();
+
+  if (options.key) {
+    config.apiKey = options.key;
+    await saveGlobalConfig(config);
+    console.log(chalk.green('✔ Cle API sauvegardee dans ' + GLOBAL_CONFIG_FILE));
+  }
+  if (options.model) {
+    config.model = options.model;
+    await saveGlobalConfig(config);
+    console.log(chalk.green(`✔ Modele defini : ${options.model}`));
+  }
+
+  if (options.show || (!options.key && !options.model && !options.reset)) {
+    const apiKey = config.apiKey || process.env.MISTRAL_API_KEY;
+    const model = config.model || process.env.CODAPP_MODEL || 'mistral-small-latest';
+    console.log(chalk.bold('\n⚙️  Configuration Codapp'));
+    console.log(`  Cle API  : ${apiKey ? chalk.green('***' + apiKey.slice(-4)) : chalk.red('Non definie')}`);
+    console.log(`  Modele   : ${chalk.cyan(model)}`);
+    console.log(`  Config   : ${chalk.gray(GLOBAL_CONFIG_FILE)}`);
+    console.log(chalk.gray('\n  Autres options : --key, --model, --reset'));
+  }
+}
+
 async function runCommand(command, args, options = {}) {
   const spinner = createSpinner();
   spinner.start('Agent en cours...');
 
   try {
     const globalOpts = getGlobalOptions();
+    // Résoudre la clé API avant d'init l'orchestrateur
+    await resolveApiKey(process.cwd());
     const orchestrator = new Orchestrator(process.cwd(), globalOpts);
     await orchestrator.init();
 
@@ -236,12 +314,16 @@ Commandes disponibles:
   refactor <fichier> <desc>    Refactoriser
   fix [fichier] [-l log]       Corriger une erreur
   diagnose <fichier>           Diagnostiquer
+  test <fichier>               Generer des tests unitaires
+  optimize <fichier>           Optimiser le code
+  audit [dossier]              Audit de performance projet
   ask <question>               Question libre
   run <commande>               Executer une commande terminal
   index                        Indexer le projet complet
   search <terme>               Rechercher dans le code
   plan <description>           Plan multi-etapes avec validation
   watch                        Mode autonome (surveillance)
+  config [--key --model]       Configurer Codapp
   help                         Afficher cette aide
   exit                         Quitter
 `));
@@ -324,6 +406,55 @@ function displayResult(result) {
     console.log(chalk.cyan(`\n📋 Plan termine: ${s.succeeded}/${s.total} etapes reussies`));
     if (s.failed) console.log(chalk.red(`  ${s.failed} echouee(s)`));
     if (s.skipped) console.log(chalk.yellow(`  ${s.skipped} ignoree(s)`));
+    return;
+  }
+
+  // Tests generés
+  if (data.type === 'generate-tests') {
+    console.log(chalk.cyan(`\n🧪 Tests generes (${data.framework})`));
+    console.log(chalk.gray(`  Source : ${data.sourceFile}`));
+    console.log(chalk.gray(`  Fichier suggere : ${data.testFile}`));
+    console.log(chalk.white(`\n${data.testCode}`));
+    return;
+  }
+
+  // Tests exécutés
+  if (data.type === 'run-tests') {
+    const icon = data.success ? '✅' : '❌';
+    console.log(chalk.bold(`\n${icon} Tests (exit code: ${data.exitCode})`));
+    if (data.output) console.log(chalk.white(data.output));
+    if (data.errors) console.log(chalk.yellow(data.errors));
+    return;
+  }
+
+  // Optimisation
+  if (data.type === 'optimize') {
+    const diff = data.linesDiff;
+    const diffStr = diff < 0 ? chalk.green(`${diff} lignes`) : diff > 0 ? chalk.yellow(`+${diff} lignes`) : 'meme taille';
+    console.log(chalk.cyan(`\n⚡ Optimisation : ${data.file} (${diffStr})`));
+    console.log(chalk.white(`\n${data.analysis}`));
+    return;
+  }
+
+  // Audit
+  if (data.type === 'audit') {
+    console.log(chalk.cyan(`\n🔍 Audit : ${data.filesAudited} fichiers, ${data.issuesFound} problemes`));
+    if (data.issues.length > 0) {
+      for (const issue of data.issues.slice(0, 10)) {
+        const color = issue.severity === 'majeur' ? chalk.red : chalk.yellow;
+        console.log(color(`  [${issue.severity}] ${issue.file}:${issue.line} — ${issue.message}`));
+      }
+    }
+    if (data.summary) console.log(chalk.white(`\n${data.summary}`));
+    return;
+  }
+
+  // Complexité
+  if (data.type === 'complexity') {
+    const m = data.metrics;
+    console.log(chalk.cyan(`\n📊 Complexite : ${data.file}`));
+    console.log(chalk.gray(`  Lignes: ${m.lines} | Fonctions: ${m.functions} | Imbrication max: ${m.maxNesting} | Cyclomatique: ~${m.cyclomaticEstimate}`));
+    console.log(chalk.white(`\n${data.recommendations}`));
     return;
   }
 

@@ -9,11 +9,14 @@ import { TokenManager } from './tokenManager.js';
 import { ProjectIndexer } from './indexer.js';
 import { Planner } from './planner.js';
 import { AutonomousMode } from './autonomous.js';
+import { PermissionGuard } from './permissions.js';
 import { askConfirmation, showDiffAndConfirm } from './confirm.js';
 import { AnalyzerAgent } from '../agents/analyzer.js';
 import { GeneratorAgent } from '../agents/generator.js';
 import { DebuggerAgent } from '../agents/debugger.js';
 import { FileManagerAgent } from '../agents/fileManager.js';
+import { TesterAgent } from '../agents/tester.js';
+import { OptimizerAgent } from '../agents/optimizer.js';
 
 export class Orchestrator {
   constructor(projectRoot, options = {}) {
@@ -28,6 +31,7 @@ export class Orchestrator {
     this.indexer = new ProjectIndexer(projectRoot);
     this.planner = new Planner(this);
     this.autonomous = new AutonomousMode(this);
+    this.permissions = new PermissionGuard({ autoConfirm: options.autoConfirm });
 
     // Init tools
     this.tools = {
@@ -37,12 +41,14 @@ export class Orchestrator {
       search: new SearchTool(projectRoot),
     };
 
-    // Init agents
+    // Init agents (6 agents : Phase 1-2 + V2)
     this.agents = {
-      analyzer: new AnalyzerAgent(this.llm, this.tools),
-      generator: new GeneratorAgent(this.llm, this.tools),
-      debugger: new DebuggerAgent(this.llm, this.tools),
+      analyzer:    new AnalyzerAgent(this.llm, this.tools),
+      generator:   new GeneratorAgent(this.llm, this.tools),
+      debugger:    new DebuggerAgent(this.llm, this.tools),
       fileManager: new FileManagerAgent(this.llm, this.tools),
+      tester:      new TesterAgent(this.llm, this.tools),
+      optimizer:   new OptimizerAgent(this.llm, this.tools),
     };
   }
 
@@ -56,14 +62,21 @@ export class Orchestrator {
 
   async routeRequest(command) {
     const routing = {
-      explain: { agent: 'analyzer', action: 'explain' },
-      scan: { agent: 'analyzer', action: 'scan' },
-      create: { agent: 'generator', action: 'create' },
-      refactor: { agent: 'generator', action: 'refactor' },
-      fix: { agent: 'debugger', action: 'fix' },
-      diagnose: { agent: 'debugger', action: 'diagnose' },
-      read: { agent: 'fileManager', action: 'read' },
-      write: { agent: 'fileManager', action: 'write' },
+      // Agents Phase 1
+      explain:   { agent: 'analyzer',    action: 'explain',    permission: 'read_file' },
+      scan:      { agent: 'analyzer',    action: 'scan',       permission: 'scan_directory' },
+      create:    { agent: 'generator',   action: 'create',     permission: 'create_file' },
+      refactor:  { agent: 'generator',   action: 'refactor',   permission: 'write_file' },
+      fix:       { agent: 'debugger',    action: 'fix',        permission: 'read_file' },
+      diagnose:  { agent: 'debugger',    action: 'diagnose',   permission: 'read_file' },
+      read:      { agent: 'fileManager', action: 'read',       permission: 'read_file' },
+      write:     { agent: 'fileManager', action: 'write',      permission: 'write_file' },
+      // Agents V2
+      test:      { agent: 'tester',      action: 'generate',   permission: 'read_file' },
+      runtest:   { agent: 'tester',      action: 'run',        permission: 'run_test' },
+      optimize:  { agent: 'optimizer',   action: 'optimize',   permission: 'read_file' },
+      audit:     { agent: 'optimizer',   action: 'audit',      permission: 'scan_directory' },
+      complexity:{ agent: 'optimizer',   action: 'complexity', permission: 'read_file' },
     };
 
     return routing[command] || null;
@@ -89,6 +102,16 @@ export class Orchestrator {
 
     const agent = this.agents[route.agent];
     const task = this._buildTask(route.action, args, options);
+
+    // Vérification des permissions
+    const perm = this.permissions.enforce(route.permission || 'read_file');
+    if (perm.needsConfirm) {
+      const desc = route.permission || command;
+      const ok = await askConfirmation(`Permission requise : ${desc} sur ${args[0] || 'projet'}`);
+      if (!ok) {
+        return { agent: route.agent, status: 'FAILED', error: 'Refuse par l\'utilisateur' };
+      }
+    }
 
     await this.logger.info('Orchestrator', `Commande: ${command}`, { agent: route.agent, args });
 
