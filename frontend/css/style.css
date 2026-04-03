@@ -685,6 +685,57 @@ body {
 ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
 ::-webkit-scrollbar-thumb:hover { background: var(--text-muted); }
 
+/* ---- Timestamps ---- */
+.msg-time {
+  margin-left: auto;
+  font-size: 10px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- Autocomplétion ---- */
+.autocomplete-box {
+  position: fixed;
+  z-index: 1000;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 8px 24px rgba(0,0,0,0.4);
+  max-height: 220px;
+  overflow-y: auto;
+}
+.autocomplete-item {
+  padding: 6px 12px;
+  font-size: 12px;
+  font-family: var(--font-mono);
+  color: var(--text-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background var(--transition);
+}
+.autocomplete-item:hover {
+  background: var(--accent-subtle);
+  color: var(--accent-hover);
+}
+
+/* ---- Prism overrides ---- */
+pre[class*="language-"], code[class*="language-"] {
+  font-family: var(--font-mono) !important;
+  font-size: 12px !important;
+  background: var(--bg-canvas) !important;
+  text-shadow: none !important;
+}
+.token.comment, .token.prolog   { color: var(--text-muted) !important; }
+.token.keyword, .token.selector { color: #ff7b72 !important; }
+.token.function                 { color: #d2a8ff !important; }
+.token.string, .token.attr-value{ color: #a5d6ff !important; }
+.token.number, .token.boolean   { color: #79c0ff !important; }
+.token.class-name, .token.builtin { color: #ffa657 !important; }
+.token.operator, .token.punctuation { color: var(--text-secondary) !important; }
+.token.property                 { color: #7ee787 !important; }
+
 /* ============================================================
    AGENT LOOP — steps, streaming, accordéon
    ============================================================ */

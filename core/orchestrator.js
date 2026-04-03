@@ -17,6 +17,7 @@ import { DebuggerAgent } from '../agents/debugger.js';
 import { FileManagerAgent } from '../agents/fileManager.js';
 import { TesterAgent } from '../agents/tester.js';
 import { OptimizerAgent } from '../agents/optimizer.js';
+import { ContextBuilder } from './contextBuilder.js';
 
 export class Orchestrator {
   constructor(projectRoot, options = {}) {
@@ -32,6 +33,7 @@ export class Orchestrator {
     this.planner = new Planner(this);
     this.autonomous = new AutonomousMode(this);
     this.permissions = new PermissionGuard({ autoConfirm: options.autoConfirm });
+    this.contextBuilder = new ContextBuilder(projectRoot, this.indexer, this.tokenManager);
 
     // Init tools
     this.tools = {
@@ -336,45 +338,46 @@ export class Orchestrator {
   async handleFreeInput(input, extra = '') {
     const fullInput = extra ? `${input} ${extra}` : input;
 
-    // Enrichir le contexte avec l'index projet si disponible
+    // Enrichir avec contexte mémoire + RAG automatique
     const memCtx = this.memory.buildContext();
     let projectContext = memCtx.summary;
     if (this.memory.fileIndex) {
       projectContext += '\n' + this.indexer.buildTextSummary();
     }
 
-    const prompt = `Tu es l'orchestrateur de Codapp. L'utilisateur demande:
+    // Injection RAG : fichiers pertinents pour la requête
+    let ragContext = '';
+    try {
+      ragContext = await this.contextBuilder.build(fullInput, { maxTokens: 4000 });
+    } catch { /* pas d'index, ignorer */ }
+
+    const prompt = `Tu es l'orchestrateur de Codapp. L'utilisateur demande :
 "${fullInput}"
 
-Contexte du projet:
+Contexte du projet :
 ${projectContext}
+${ragContext ? '\n' + ragContext : ''}
 
-Les commandes disponibles sont: explain, scan, create, refactor, fix, diagnose, read, run, search, index, plan.
+Commandes disponibles : explain, scan, create, refactor, fix, diagnose, read, run, search, index, plan.
 
-Determine:
-1. La commande la plus adaptee
-2. Les parametres necessaires
-
-Reponds uniquement en JSON:
-{
-  "command": "la_commande",
-  "args": { "target": "fichier_ou_chemin", "description": "si necessaire" },
-  "reasoning": "explication courte"
-}`;
+Détermine la commande la plus adaptée et ses paramètres.`;
 
     try {
-      const response = await this.llm.ask(prompt);
-      const jsonMatch = response.content.match(/\{[\s\S]*\}/);
-      if (jsonMatch) {
-        const parsed = JSON.parse(jsonMatch[0]);
-        await this.logger.info('Orchestrator', `Routing libre: "${fullInput}" -> ${parsed.command}`, { reasoning: parsed.reasoning });
-        return await this.handleCommand(parsed.command, [parsed.args.target], parsed.args);
+      const parsed = await this.llm.askJson(prompt,
+        'Tu es un routeur de commandes. Réponds UNIQUEMENT en JSON valide sans texte autour.',
+      );
+      if (parsed?.command) {
+        await this.logger.info('Orchestrator', `Routing: "${fullInput}" → ${parsed.command}`, { reasoning: parsed.reasoning });
+        return await this.handleCommand(parsed.command, [parsed.args?.target || ''], parsed.args || {});
       }
-    } catch {
-      // Fallback
-    }
+    } catch { /* fallback */ }
 
-    const response = await this.llm.ask(fullInput, `Tu es Codapp, un assistant developpeur IA. Contexte: ${projectContext}`);
+    // Fallback : réponse directe enrichie avec RAG
+    const systemPrompt = `Tu es Codapp, un assistant développeur IA expert. Réponds en français de manière précise et structurée.
+${projectContext}
+${ragContext}`;
+
+    const response = await this.llm.ask(fullInput, systemPrompt);
 
     return {
       agent: 'Orchestrator',

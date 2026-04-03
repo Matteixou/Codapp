@@ -1,8 +1,13 @@
 /* ============================================================
-   Codapp Web — App Logic v2 (Streaming + AgentLoop)
+   Codapp Web — App Logic v3
+   Nouveautés : syntax highlighting, historique persistant,
+   multi-tours, autocomplétion fichiers, export Markdown,
+   navigation clavier ↑↓ dans l'historique
    ============================================================ */
 
-// ---- State ----
+// ============================================================
+// State
+// ============================================================
 const state = {
   ws: null,
   connected: false,
@@ -10,44 +15,95 @@ const state = {
   projectRoot: '',
   selectedFile: null,
   pendingCmd: null,
+  // Historique de conversation LLM (multi-tours)
+  conversationHistory: [],
+  // Navigation ↑↓ dans les messages envoyés
+  inputHistory: JSON.parse(localStorage.getItem('codapp_input_history') || '[]'),
+  inputHistoryIdx: -1,
+  inputDraft: '',
+  // Cache des chemins de fichiers pour autocomplétion
+  filePaths: [],
 };
 
-// ---- WS task router : taskId → handler ----
+// WS task router
 const taskHandlers = new Map();
+function registerTask(id, fn) { taskHandlers.set(id, fn); }
 
-function registerTask(taskId, handler) {
-  taskHandlers.set(taskId, handler);
+// ============================================================
+// DOM refs
+// ============================================================
+const $ = id => document.getElementById(id);
+const chat          = $('chat');
+const userInput     = $('user-input');
+const sendBtn       = $('send-btn');
+const subInputs     = $('sub-inputs');
+const subCmdLabel   = $('sub-cmd-label');
+const fileInput     = $('file-input');
+const descInput     = $('desc-input');
+const subRunBtn     = $('sub-run-btn');
+const subCancelBtn  = $('sub-cancel-btn');
+const statusDot     = $('status-dot');
+const rootLabel     = $('root-label');
+const memShort      = $('mem-short');
+const memLong       = $('mem-long');
+const memIndex      = $('mem-index');
+const fileTree      = $('file-tree');
+const configPanel   = $('config-panel');
+const configToggle  = $('config-toggle');
+const apiKeyInput   = $('api-key-input');
+const rootInput     = $('root-input');
+const saveConfigBtn = $('save-config-btn');
+const applyRootBtn  = $('apply-root-btn');
+const modelSelect   = $('model-select');
+const applyModelBtn = $('apply-model-btn');
+const modelInfo     = $('model-info');
+const agentLabel    = $('current-agent-label');
+const clearChatBtn  = $('clear-chat-btn');
+const refreshTree   = $('refresh-tree');
+
+// ============================================================
+// Historique persistant du chat (localStorage)
+// ============================================================
+const HISTORY_KEY = 'codapp_chat_history';
+const MAX_SAVED   = 60;
+
+function saveChatHistory() {
+  const msgs = [...chat.querySelectorAll('.msg')].map(el => ({
+    role:    el.classList.contains('msg-user') ? 'user' : 'agent',
+    html:    el.querySelector('.msg-bubble')?.innerHTML || '',
+    agent:   el.querySelector('.agent-badge')?.textContent?.trim() || '',
+  }));
+  localStorage.setItem(HISTORY_KEY, JSON.stringify(msgs.slice(-MAX_SAVED)));
 }
 
-// ---- DOM refs ----
-const $ = (id) => document.getElementById(id);
-const chat         = $('chat');
-const userInput    = $('user-input');
-const sendBtn      = $('send-btn');
-const subInputs    = $('sub-inputs');
-const subCmdLabel  = $('sub-cmd-label');
-const fileInput    = $('file-input');
-const descInput    = $('desc-input');
-const subRunBtn    = $('sub-run-btn');
-const subCancelBtn = $('sub-cancel-btn');
-const statusDot    = $('status-dot');
-const rootLabel    = $('root-label');
-const memShort     = $('mem-short');
-const memLong      = $('mem-long');
-const memIndex     = $('mem-index');
-const fileTree     = $('file-tree');
-const configPanel  = $('config-panel');
-const configToggle = $('config-toggle');
-const apiKeyInput  = $('api-key-input');
-const rootInput    = $('root-input');
-const saveConfigBtn  = $('save-config-btn');
-const applyRootBtn   = $('apply-root-btn');
-const modelSelect    = $('model-select');
-const applyModelBtn  = $('apply-model-btn');
-const modelInfo      = $('model-info');
-const agentLabel     = $('current-agent-label');
-const clearChatBtn = $('clear-chat-btn');
-const refreshTree  = $('refresh-tree');
+function restoreChatHistory() {
+  const raw = localStorage.getItem(HISTORY_KEY);
+  if (!raw) return;
+  try {
+    const msgs = JSON.parse(raw);
+    if (!msgs.length) return;
+    removeWelcome();
+    for (const m of msgs) {
+      const div = document.createElement('div');
+      div.className = `msg msg-${m.role}`;
+      const header = document.createElement('div');
+      header.className = 'msg-header';
+      if (m.role === 'user') {
+        header.innerHTML = '<span>Vous</span>';
+      } else {
+        const name = m.agent || 'Codapp';
+        header.innerHTML = `<span class="agent-badge orchestrator">${name}</span>`;
+      }
+      const bubble = document.createElement('div');
+      bubble.className = 'msg-bubble';
+      bubble.innerHTML = m.html;
+      div.appendChild(header);
+      div.appendChild(bubble);
+      chat.appendChild(div);
+    }
+    scrollToBottom();
+  } catch { /* ignore */ }
+}
 
 // ============================================================
 // WebSocket
@@ -55,46 +111,21 @@ const refreshTree  = $('refresh-tree');
 function connectWS() {
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   state.ws = new WebSocket(`${proto}//${location.host}`);
-
-  state.ws.onopen = () => {
-    state.connected = true;
-    setStatus('online');
-  };
-
-  state.ws.onclose = () => {
-    state.connected = false;
-    setStatus('offline');
-    setTimeout(connectWS, 3000);
-  };
-
-  state.ws.onmessage = (ev) => {
-    try {
-      const msg = JSON.parse(ev.data);
-      handleWSMessage(msg);
-    } catch { /* ignore */ }
+  state.ws.onopen  = () => { state.connected = true;  setStatus('online'); };
+  state.ws.onclose = () => { state.connected = false; setStatus('offline'); setTimeout(connectWS, 3000); };
+  state.ws.onmessage = ev => {
+    try { handleWSMessage(JSON.parse(ev.data)); } catch { /* ignore */ }
   };
 }
 
 function handleWSMessage(msg) {
-  // Route vers le handler de tâche si taskId présent
   if (msg.taskId && taskHandlers.has(msg.taskId)) {
     taskHandlers.get(msg.taskId)(msg);
-    if (msg.type === 'agent_done' || msg.type === 'agent_error') {
-      taskHandlers.delete(msg.taskId);
-    }
+    if (msg.type === 'agent_done' || msg.type === 'agent_error') taskHandlers.delete(msg.taskId);
     return;
   }
-
-  // Événements globaux
-  if (msg.type === 'thinking') {
-    setStatus('thinking');
-    agentLabel.textContent = `En réflexion… (${msg.command})`;
-  }
-  if (msg.type === 'done' || msg.type === 'error') {
-    setStatus('online');
-    agentLabel.textContent = 'Assistant IA';
-    loadStatus();
-  }
+  if (msg.type === 'thinking') { setStatus('thinking'); agentLabel.textContent = `${msg.command}…`; }
+  if (msg.type === 'done' || msg.type === 'error') { setStatus('online'); agentLabel.textContent = 'Assistant IA'; loadStatus(); }
 }
 
 function setStatus(s) {
@@ -103,7 +134,7 @@ function setStatus(s) {
 }
 
 // ============================================================
-// API helpers
+// API
 // ============================================================
 async function apiCommand(command, args = [], options = {}) {
   const res = await fetch('/api/command', {
@@ -134,6 +165,7 @@ async function loadFileTree() {
     const q = state.projectRoot ? `?root=${encodeURIComponent(state.projectRoot)}` : '';
     const data = await fetch('/api/files' + q).then(r => r.json());
     if (!data.ok) return;
+    state.filePaths = [];
     fileTree.innerHTML = '';
     fileTree.appendChild(buildTreeNode(data.tree, ''));
   } catch { /* ignore */ }
@@ -154,7 +186,7 @@ function buildTreeNode(nodes, basePath) {
       children.className = 'tree-children';
       children.style.display = 'none';
       if (node.children?.length) children.appendChild(buildTreeNode(node.children, path));
-      el.addEventListener('click', (e) => {
+      el.addEventListener('click', e => {
         e.stopPropagation();
         const open = children.style.display !== 'none';
         children.style.display = open ? 'none' : 'block';
@@ -167,6 +199,7 @@ function buildTreeNode(nodes, basePath) {
       el.innerHTML = `<span class="tree-icon">${fileIcon(node.name)}</span><span class="tree-file-name">${node.name}</span>`;
       el.title = path;
       el.addEventListener('click', () => selectFile(path, el));
+      state.filePaths.push(path);
       frag.appendChild(el);
     }
   }
@@ -181,14 +214,71 @@ function selectFile(path, el) {
 }
 
 // ============================================================
-// Chat rendering helpers
+// Autocomplétion chemins de fichiers
 // ============================================================
-function removeWelcome() {
-  const w = chat.querySelector('.welcome-msg');
-  if (w) w.remove();
+let autocompleteBox = null;
+
+function showAutocomplete(input, query) {
+  hideAutocomplete();
+  if (!query || !state.filePaths.length) return;
+
+  const matches = state.filePaths
+    .filter(p => p.toLowerCase().includes(query.toLowerCase()))
+    .slice(0, 8);
+  if (!matches.length) return;
+
+  autocompleteBox = document.createElement('div');
+  autocompleteBox.className = 'autocomplete-box';
+  for (const match of matches) {
+    const item = document.createElement('div');
+    item.className = 'autocomplete-item';
+    item.textContent = match;
+    item.addEventListener('mousedown', e => {
+      e.preventDefault();
+      const words = input.value.split(/\s+/);
+      words[words.length - 1] = match;
+      input.value = words.join(' ');
+      hideAutocomplete();
+      input.focus();
+    });
+    autocompleteBox.appendChild(item);
+  }
+
+  const rect = input.getBoundingClientRect();
+  autocompleteBox.style.left   = rect.left + 'px';
+  autocompleteBox.style.top    = (rect.bottom + 4) + 'px';
+  autocompleteBox.style.width  = rect.width + 'px';
+  document.body.appendChild(autocompleteBox);
 }
 
-function appendMsg(role, content, agentName = '') {
+function hideAutocomplete() {
+  autocompleteBox?.remove();
+  autocompleteBox = null;
+}
+
+userInput.addEventListener('input', () => {
+  autoResize();
+  const words = userInput.value.split(/\s+/);
+  const last  = words[words.length - 1];
+  if (last.includes('/') || last.endsWith('.js') || last.endsWith('.ts') || last.endsWith('.py')) {
+    showAutocomplete(userInput, last);
+  } else {
+    hideAutocomplete();
+  }
+});
+
+document.addEventListener('click', e => {
+  if (!autocompleteBox?.contains(e.target)) hideAutocomplete();
+});
+
+// ============================================================
+// Chat rendering
+// ============================================================
+function removeWelcome() {
+  chat.querySelector('.welcome-msg')?.remove();
+}
+
+function appendMsg(role, content, agentName = '', save = true) {
   removeWelcome();
   const div = document.createElement('div');
   div.className = `msg msg-${role}`;
@@ -196,30 +286,34 @@ function appendMsg(role, content, agentName = '') {
   const header = document.createElement('div');
   header.className = 'msg-header';
   if (role === 'user') {
-    header.innerHTML = `<span>Vous</span>`;
+    header.innerHTML = `<span>Vous</span><span class="msg-time">${timestamp()}</span>`;
   } else {
-    header.innerHTML = agentName
+    const badge = agentName
       ? `<span class="agent-badge ${agentName.toLowerCase()}">${agentEmoji(agentName)} ${agentName}</span>`
       : `<span>Codapp</span>`;
+    header.innerHTML = badge + `<span class="msg-time">${timestamp()}</span>`;
   }
 
   const bubble = document.createElement('div');
   bubble.className = 'msg-bubble';
   bubble.innerHTML = formatContent(content);
 
-  // Copy buttons for code blocks
-  bubble.querySelectorAll('pre').forEach(pre => addCopyBtn(pre));
+  bubble.querySelectorAll('pre code').forEach(block => {
+    if (window.Prism) Prism.highlightElement(block);
+    addCopyBtn(block.parentElement);
+  });
 
   div.appendChild(header);
   div.appendChild(bubble);
   chat.appendChild(div);
   scrollToBottom();
+  if (save) saveChatHistory();
   return div;
 }
 
 function addCopyBtn(pre) {
-  const wrapper = document.createElement('div');
-  const hdr = document.createElement('div');
+  if (pre.previousSibling?.classList?.contains('code-block-header')) return;
+  const hdr  = document.createElement('div');
   hdr.className = 'code-block-header';
   const lang = pre.querySelector('code')?.className?.replace('language-', '') || 'code';
   hdr.innerHTML = `<span>${lang}</span><button class="copy-btn">Copier</button>`;
@@ -228,52 +322,54 @@ function addCopyBtn(pre) {
     hdr.querySelector('.copy-btn').textContent = '✓ Copié';
     setTimeout(() => { hdr.querySelector('.copy-btn').textContent = 'Copier'; }, 2000);
   };
-  pre.parentNode.insertBefore(wrapper, pre);
-  wrapper.appendChild(hdr);
-  wrapper.appendChild(pre.cloneNode(true));
-  pre.remove();
+  pre.parentNode.insertBefore(hdr, pre);
 }
 
 function scrollToBottom() {
   requestAnimationFrame(() => { chat.scrollTop = chat.scrollHeight; });
 }
 
+function timestamp() {
+  return new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+}
+
 // ============================================================
-// Typewriter effect (pour réponse finale de l'agent)
+// Typewriter
 // ============================================================
-function typewriterEffect(element, text, msPerTick = 5) {
+function typewriterEffect(element, text, msPerTick = 4) {
   return new Promise(resolve => {
     if (!text) { element.innerHTML = ''; resolve(); return; }
     let i = 0;
-    const CHUNK = 5;
-    function tick() {
+    const CHUNK = 6;
+    const tick = () => {
       if (i >= text.length) {
         element.innerHTML = formatContent(text);
-        element.querySelectorAll('pre').forEach(addCopyBtn);
+        element.querySelectorAll('pre code').forEach(b => {
+          if (window.Prism) Prism.highlightElement(b);
+          addCopyBtn(b.parentElement);
+        });
+        saveChatHistory();
         resolve();
         return;
       }
       element.textContent = text.slice(0, i + CHUNK);
       i += CHUNK;
       setTimeout(tick, msPerTick);
-    }
+    };
     tick();
   });
 }
 
 // ============================================================
-// Étapes de l'agent (affiché pendant l'exécution)
+// Agent steps
 // ============================================================
 const TOOL_ICONS = {
-  read_file: '📖', write_file: '✍️', list_directory: '📂',
-  search_code: '🔍', run_command: '⚡', git_status: '📊', git_diff: '📋',
+  read_file:'📖', write_file:'✍️', list_directory:'📂',
+  search_code:'🔍', run_command:'⚡', git_status:'📊', git_diff:'📋',
 };
 
 function appendAgentStep(container, msg) {
-  // Enlever l'indicateur de chargement initial
-  const thinking = container.querySelector('.agent-thinking');
-  if (thinking) thinking.remove();
-
+  container.querySelector('.agent-thinking')?.remove();
   const step = document.createElement('div');
   step.className = 'agent-step new';
   const icon = TOOL_ICONS[msg.tool] || '🔧';
@@ -283,12 +379,11 @@ function appendAgentStep(container, msg) {
     `<span class="step-tool">${escapeHtml(msg.tool)}</span>` +
     (arg ? `<span class="step-arg">${escapeHtml(String(arg).slice(0, 60))}</span>` : '');
   container.appendChild(step);
-  // Retirer l'animation après
   setTimeout(() => step.classList.remove('new'), 400);
 }
 
 // ============================================================
-// Commande structurée (/api/command)
+// Commande structurée
 // ============================================================
 async function sendCommand(command, args = [], options = {}) {
   if (state.thinking) return;
@@ -297,9 +392,7 @@ async function sendCommand(command, args = [], options = {}) {
   setStatus('thinking');
   agentLabel.textContent = `${command}…`;
 
-  // Bulle de chargement
   const loadDiv = appendLoadingBubble(command);
-
   try {
     const res = await apiCommand(command, args, options);
     loadDiv.remove();
@@ -308,7 +401,7 @@ async function sendCommand(command, args = [], options = {}) {
     loadStatus();
   } catch (err) {
     loadDiv.remove();
-    appendMsg('agent', `<span class="msg-status error">✗ Erreur : ${escapeHtml(err.message)}</span>`);
+    appendMsg('agent', `<span class="msg-status error">✗ ${escapeHtml(err.message)}</span>`);
   } finally {
     state.thinking = false;
     sendBtn.disabled = false;
@@ -333,7 +426,7 @@ function appendLoadingBubble(label) {
 }
 
 // ============================================================
-// Streaming SSE (/api/stream) — réponses rapides sans outils
+// Streaming SSE — conversation multi-tours
 // ============================================================
 async function sendStreamText(userText) {
   if (state.thinking) return;
@@ -344,54 +437,57 @@ async function sendStreamText(userText) {
 
   removeWelcome();
 
-  // Créer la bulle de streaming
+  // Ajouter au multi-tour
+  state.conversationHistory.push({ role: 'user', content: userText });
+  // Garder les 20 derniers messages max pour ne pas saturer le contexte
+  if (state.conversationHistory.length > 20) {
+    state.conversationHistory = state.conversationHistory.slice(-20);
+  }
+
   const msgDiv = document.createElement('div');
   msgDiv.className = 'msg msg-agent';
   msgDiv.innerHTML = `
-    <div class="msg-header"><span>Codapp</span></div>
+    <div class="msg-header"><span>Codapp</span><span class="msg-time">${timestamp()}</span></div>
     <div class="msg-bubble stream-bubble"></div>`;
   chat.appendChild(msgDiv);
   const bubble = msgDiv.querySelector('.stream-bubble');
 
-  let fullText = '';
+  let fullText  = '';
   let renderTimer = null;
-
-  function scheduleRender() {
+  const scheduleRender = () => {
     if (renderTimer) return;
     renderTimer = setTimeout(() => {
       renderTimer = null;
       bubble.textContent = fullText;
       scrollToBottom();
-    }, 25);
-  }
+    }, 20);
+  };
 
   try {
     const res = await fetch('/api/stream', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        messages: [{ role: 'user', content: userText }],
+        messages:    state.conversationHistory,
         projectRoot: state.projectRoot || undefined,
       }),
     });
 
-    const reader = res.body.getReader();
+    const reader  = res.body.getReader();
     const decoder = new TextDecoder();
     let buf = '';
 
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
-
       buf += decoder.decode(value, { stream: true });
       const lines = buf.split('\n');
       buf = lines.pop();
-
       for (const line of lines) {
         if (!line.startsWith('data: ')) continue;
         try {
           const data = JSON.parse(line.slice(6));
-          if (data.done) break;
+          if (data.done)  break;
           if (data.error) throw new Error(data.error);
           if (data.delta) { fullText += data.delta; scheduleRender(); }
         } catch (e) { if (e.message !== 'undefined') throw e; }
@@ -400,8 +496,15 @@ async function sendStreamText(userText) {
 
     if (renderTimer) clearTimeout(renderTimer);
     bubble.innerHTML = formatContent(fullText);
-    bubble.querySelectorAll('pre').forEach(addCopyBtn);
+    bubble.querySelectorAll('pre code').forEach(b => {
+      if (window.Prism) Prism.highlightElement(b);
+      addCopyBtn(b.parentElement);
+    });
     scrollToBottom();
+
+    // Ajouter la réponse dans l'historique
+    state.conversationHistory.push({ role: 'assistant', content: fullText });
+    saveChatHistory();
 
   } catch (err) {
     bubble.innerHTML = `<span class="msg-status error">✗ ${escapeHtml(err.message)}</span>`;
@@ -415,7 +518,7 @@ async function sendStreamText(userText) {
 }
 
 // ============================================================
-// Boucle agentique (/api/agent) — tâches complexes avec outils
+// Boucle agentique
 // ============================================================
 async function sendAgentTask(userText) {
   if (state.thinking) return;
@@ -426,25 +529,25 @@ async function sendAgentTask(userText) {
 
   removeWelcome();
 
-  // Bulle de progression avec steps
   const agentId = 'agent-' + Date.now();
-  const msgDiv = document.createElement('div');
+  const msgDiv  = document.createElement('div');
   msgDiv.className = 'msg msg-agent';
   msgDiv.innerHTML = `
     <div class="msg-header">
       <span class="agent-badge orchestrator">⚡ Agent autonome</span>
+      <span class="msg-time">${timestamp()}</span>
     </div>
     <div class="msg-bubble" id="${agentId}">
       <div class="agent-steps" id="${agentId}-steps">
         <div class="agent-thinking">
           <span class="thinking-dots"><span>●</span><span>●</span><span>●</span></span>
-          <span class="thinking-label">Analyse de la demande…</span>
+          <span class="thinking-label">Analyse…</span>
         </div>
       </div>
     </div>`;
   chat.appendChild(msgDiv);
-  const bubble    = document.getElementById(agentId);
-  const stepsDiv  = document.getElementById(agentId + '-steps');
+  const bubble   = document.getElementById(agentId);
+  const stepsDiv = document.getElementById(agentId + '-steps');
 
   try {
     const res = await fetch('/api/agent', {
@@ -455,16 +558,13 @@ async function sendAgentTask(userText) {
     const data = await res.json();
     if (!data.ok) throw new Error(data.error || 'Erreur serveur');
 
-    const { taskId } = data;
-
     await new Promise((resolve, reject) => {
-      registerTask(taskId, (msg) => {
+      registerTask(data.taskId, msg => {
         if (msg.type === 'agent_step' && msg.tool) {
           appendAgentStep(stepsDiv, msg);
           scrollToBottom();
         }
         if (msg.type === 'agent_done') {
-          // Remplacer les steps par la réponse finale (typewriter)
           const answerDiv = document.createElement('div');
           answerDiv.className = 'agent-answer';
           bubble.innerHTML = '';
@@ -472,19 +572,23 @@ async function sendAgentTask(userText) {
           scrollToBottom();
 
           typewriterEffect(answerDiv, msg.answer || '').then(() => {
-            // Résumé des étapes en accordéon
             if (msg.steps?.length) {
               const details = document.createElement('details');
               details.className = 'agent-steps-summary';
               details.innerHTML =
                 `<summary>📋 ${msg.steps.length} action(s) · ${msg.iterations} itération(s)</summary>` +
                 `<div class="steps-list">${msg.steps.map(s =>
-                  `<div class="step-item"><code>${escapeHtml(s.tool)}</code> <span class="step-args">${escapeHtml(JSON.stringify(s.args))}</span></div>`
+                  `<div class="step-item"><code>${escapeHtml(s.tool)}</code> <span class="step-args">${escapeHtml(JSON.stringify(s.args).slice(0, 80))}</span></div>`
                 ).join('')}</div>`;
               bubble.appendChild(details);
             }
             scrollToBottom();
           });
+
+          // Stocker dans l'historique multi-tours
+          state.conversationHistory.push({ role: 'user', content: userText });
+          state.conversationHistory.push({ role: 'assistant', content: msg.answer || '' });
+
           resolve();
         }
         if (msg.type === 'agent_error') {
@@ -493,7 +597,6 @@ async function sendAgentTask(userText) {
         }
       });
     });
-
   } catch (err) {
     if (!bubble.querySelector('.msg-status')) {
       bubble.innerHTML = `<span class="msg-status error">✗ ${escapeHtml(err.message)}</span>`;
@@ -509,7 +612,29 @@ async function sendAgentTask(userText) {
 }
 
 // ============================================================
-// Résultat d'une commande structurée
+// Export Markdown
+// ============================================================
+function exportToMarkdown() {
+  const lines = ['# Conversation Codapp', `_Exporté le ${new Date().toLocaleString('fr-FR')}_`, ''];
+  for (const msg of chat.querySelectorAll('.msg')) {
+    const role   = msg.classList.contains('msg-user') ? '**Vous**' : '**Codapp**';
+    const bubble = msg.querySelector('.msg-bubble');
+    if (!bubble) continue;
+    // Extraire le texte brut (pas le HTML)
+    const text = bubble.innerText || bubble.textContent || '';
+    lines.push(`### ${role}`, '', text.trim(), '');
+  }
+  const blob = new Blob([lines.join('\n')], { type: 'text/markdown' });
+  const url  = URL.createObjectURL(blob);
+  const a    = document.createElement('a');
+  a.href     = url;
+  a.download = `codapp-${Date.now()}.md`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+// ============================================================
+// Rendu résultats
 // ============================================================
 function renderResult(result) {
   if (!result) return 'Aucun résultat';
@@ -524,31 +649,24 @@ function renderResult(result) {
     case 'diagnose': case 'generate': case 'optimize': case 'audit':
     case 'complexity': case 'chat':
       return formatContent(data.content || data.response || JSON.stringify(data, null, 2));
-
     case 'index':
       return `<span class="msg-status success">✓ Projet indexé</span>` +
-        `<pre>${escapeHtml(JSON.stringify(data.stats, null, 2))}</pre>` +
+        `<pre><code class="language-json">${escapeHtml(JSON.stringify(data.stats, null, 2))}</code></pre>` +
         (data.summary ? `<pre>${escapeHtml(data.summary)}</pre>` : '');
-
-    case 'search':    return renderSearch(data);
+    case 'search':  return renderSearch(data);
     case 'test': case 'tests':
       return formatContent(data.content || data.tests || JSON.stringify(data));
-
     case 'run':
-      return `<pre>${escapeHtml(data.stdout || '')}${data.stderr ? '\n[stderr]\n' + data.stderr : ''}</pre>`;
-
+      return `<pre><code class="language-bash">${escapeHtml(data.stdout || '')}${data.stderr ? '\n[stderr]\n' + data.stderr : ''}</code></pre>`;
     case 'apply':
       return `<span class="msg-status success">✓ Fichier écrit : <code>${escapeHtml(data.file)}</code></span>`;
-
     case 'dry-run':
       return `<span class="msg-status info">🔵 DRY RUN — ${escapeHtml(data.message)}</span>`;
-
-    case 'plan':      return renderPlan(data);
+    case 'plan':    return renderPlan(data);
     case 'pipeline':
       return `<span class="msg-status success">✓ Pipeline terminé (${data.stepsCompleted} étapes)</span>`;
-
     default:
-      return formatContent(JSON.stringify(data, null, 2));
+      return `<pre><code class="language-json">${escapeHtml(JSON.stringify(data, null, 2))}</code></pre>`;
   }
 }
 
@@ -560,14 +678,12 @@ function renderSearch(data) {
   if (data.codeMatches?.length) {
     html += `<strong>${data.codeMatches.length} correspondance(s)</strong>`;
     for (const m of data.codeMatches.slice(0, 5)) {
-      html += `<pre>${escapeHtml(`${m.file}:${m.line || ''}\n${m.content || ''}`)}</pre>`;
+      html += `<pre><code class="language-javascript">${escapeHtml(`${m.file}:${m.line || ''}\n${m.content || ''}`)}</code></pre>`;
     }
   }
   if (data.indexMatches?.length) {
     html += `<strong>${data.indexMatches.length} fichier(s) pertinent(s)</strong><ul>`;
-    for (const f of data.indexMatches) {
-      html += `<li><code>${escapeHtml(f.path || f)}</code></li>`;
-    }
+    for (const f of data.indexMatches) html += `<li><code>${escapeHtml(f.path || f)}</code></li>`;
     html += '</ul>';
   }
   return html;
@@ -576,9 +692,7 @@ function renderSearch(data) {
 function renderPlan(data) {
   if (!data.steps) return formatContent(JSON.stringify(data, null, 2));
   let html = `<strong>Plan : ${escapeHtml(data.title || '')}</strong><ol style="margin-top:8px">`;
-  for (const step of data.steps) {
-    html += `<li><strong>${escapeHtml(step.command)}</strong> — ${escapeHtml(step.description || '')}</li>`;
-  }
+  for (const s of data.steps) html += `<li><strong>${escapeHtml(s.command)}</strong> — ${escapeHtml(s.description || '')}</li>`;
   return html + '</ol>';
 }
 
@@ -590,44 +704,46 @@ const KNOWN_CMDS = new Set([
   'index','search','plan','watch','test','runtest','optimize','audit','complexity',
 ]);
 
+function pushInputHistory(text) {
+  state.inputHistory = state.inputHistory.filter(t => t !== text);
+  state.inputHistory.push(text);
+  if (state.inputHistory.length > 50) state.inputHistory.shift();
+  localStorage.setItem('codapp_input_history', JSON.stringify(state.inputHistory));
+  state.inputHistoryIdx = -1;
+}
+
 async function handleSend() {
   const text = userInput.value.trim();
   if (!text || state.thinking) return;
 
   userInput.value = '';
   autoResize();
+  hideAutocomplete();
+  pushInputHistory(text);
 
-  const firstWord = text.split(/\s+/)[0].toLowerCase();
-  const rest      = text.slice(firstWord.length).trim();
+  const first = text.split(/\s+/)[0].toLowerCase();
+  const rest  = text.slice(first.length).trim();
 
-  if (KNOWN_CMDS.has(firstWord) && rest) {
-    // "explain path/to/file.js"
+  if (KNOWN_CMDS.has(first) && rest) {
     appendMsg('user', escapeHtml(text));
-    await sendCommand(firstWord, [rest]);
+    await sendCommand(first, [rest]);
   } else if (KNOWN_CMDS.has(text.toLowerCase())) {
-    // Commande seule sans argument
     appendMsg('user', `<code>${escapeHtml(text)}</code>`);
     await sendCommand(text.toLowerCase(), []);
   } else {
-    // Langage naturel → Agent autonome
     appendMsg('user', escapeHtml(text));
     await sendAgentTask(text);
   }
 }
 
 // ============================================================
-// Boutons d'action rapide
+// Quick actions
 // ============================================================
 document.querySelectorAll('.action-btn').forEach(btn => {
   btn.addEventListener('click', () => {
     const cmd  = btn.dataset.cmd;
     const type = btn.dataset.type;
-
-    if (type === 'none') {
-      appendMsg('user', `<code>${cmd}</code>`);
-      sendCommand(cmd, []);
-      return;
-    }
+    if (type === 'none') { appendMsg('user', `<code>${cmd}</code>`); sendCommand(cmd, []); return; }
 
     subCmdLabel.textContent = cmd;
     subInputs.classList.remove('hidden');
@@ -645,35 +761,28 @@ document.querySelectorAll('.action-btn').forEach(btn => {
       fileInput.placeholder = 'chemin/vers/fichier.js';
       descInput.classList.add('hidden');
     }
-
     state.pendingCmd = { cmd, type };
     fileInput.focus();
   });
 });
 
 subRunBtn.addEventListener('click', runSubCmd);
-fileInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') runSubCmd(); });
+fileInput.addEventListener('keydown', e => { if (e.key === 'Enter') runSubCmd(); });
 
 function runSubCmd() {
   if (!state.pendingCmd) return;
   const { cmd } = state.pendingCmd;
-  const file = fileInput.value.trim();
-  const desc = descInput.value.trim();
-  const args = file ? [file] : [];
-  const options = desc ? { description: desc } : {};
-
+  const file    = fileInput.value.trim();
+  const desc    = descInput.value.trim();
   appendMsg('user', `<code>${escapeHtml(file ? `${cmd} ${file}` : cmd)}</code>`);
   subInputs.classList.add('hidden');
   fileInput.value = '';
   descInput.value = '';
   state.pendingCmd = null;
-  sendCommand(cmd, args, options);
+  sendCommand(cmd, file ? [file] : [], desc ? { description: desc } : {});
 }
 
-subCancelBtn.addEventListener('click', () => {
-  subInputs.classList.add('hidden');
-  state.pendingCmd = null;
-});
+subCancelBtn.addEventListener('click', () => { subInputs.classList.add('hidden'); state.pendingCmd = null; });
 
 // ============================================================
 // Config panel
@@ -694,6 +803,7 @@ applyRootBtn.addEventListener('click', async () => {
   const root = rootInput.value.trim();
   if (!root) return;
   state.projectRoot = root;
+  state.conversationHistory = [];
   await loadStatus();
   await loadFileTree();
   applyRootBtn.textContent = '✓ Appliqué';
@@ -701,56 +811,103 @@ applyRootBtn.addEventListener('click', async () => {
 });
 
 // ============================================================
-// Clavier / input
+// Sélecteur modèle
+// ============================================================
+async function loadModels() {
+  try {
+    const data = await fetch('/api/models').then(r => r.json());
+    if (!data.ok || !modelSelect) return;
+    modelSelect.innerHTML = '';
+    const current = localStorage.getItem('codapp_model') || '';
+    for (const m of data.models) {
+      const opt = document.createElement('option');
+      opt.value = m.id;
+      opt.textContent = (m.name || m.id) + (m.size ? ` — ${m.size}` : '');
+      if (m.id === current) opt.selected = true;
+      modelSelect.appendChild(opt);
+    }
+    if (modelInfo) {
+      const icon = data.provider === 'ollama' ? '🟢 Ollama (local, gratuit, illimité)' : '🔵 Mistral API';
+      modelInfo.innerHTML = `<span class="provider-badge">${icon}</span>`;
+      if (data.error) modelInfo.innerHTML += `<span class="provider-error"> — ${escapeHtml(data.error)}</span>`;
+    }
+  } catch { /* ignore */ }
+}
+
+applyModelBtn?.addEventListener('click', () => {
+  const model = modelSelect?.value;
+  if (!model) return;
+  localStorage.setItem('codapp_model', model);
+  fetch('/api/set-model', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model }),
+  }).catch(() => {});
+  state.conversationHistory = []; // reset contexte
+  applyModelBtn.textContent = '✓ Appliqué';
+  setTimeout(() => { applyModelBtn.textContent = 'Appliquer'; }, 2000);
+});
+
+// ============================================================
+// Clavier
 // ============================================================
 sendBtn.addEventListener('click', handleSend);
 
-userInput.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' && !e.shiftKey) {
-    e.preventDefault();
-    handleSend();
-  }
-});
+userInput.addEventListener('keydown', e => {
+  // Envoi
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSend(); return; }
 
-userInput.addEventListener('input', autoResize);
+  // Navigation historique ↑↓
+  if (e.key === 'ArrowUp' && !e.shiftKey) {
+    e.preventDefault();
+    if (state.inputHistoryIdx === -1) state.inputDraft = userInput.value;
+    const len = state.inputHistory.length;
+    if (len === 0) return;
+    state.inputHistoryIdx = Math.min(state.inputHistoryIdx + 1, len - 1);
+    userInput.value = state.inputHistory[len - 1 - state.inputHistoryIdx];
+    autoResize();
+    return;
+  }
+  if (e.key === 'ArrowDown' && !e.shiftKey) {
+    e.preventDefault();
+    if (state.inputHistoryIdx <= 0) {
+      state.inputHistoryIdx = -1;
+      userInput.value = state.inputDraft;
+    } else {
+      state.inputHistoryIdx--;
+      userInput.value = state.inputHistory[state.inputHistory.length - 1 - state.inputHistoryIdx];
+    }
+    autoResize();
+    return;
+  }
+  // Échap : annuler
+  if (e.key === 'Escape') hideAutocomplete();
+});
 
 function autoResize() {
   userInput.style.height = 'auto';
   userInput.style.height = Math.min(userInput.scrollHeight, 160) + 'px';
 }
 
-// Exemples cliquables
-document.querySelectorAll('.cmd-examples code').forEach(code => {
-  code.addEventListener('click', () => {
-    userInput.value = code.textContent;
-    userInput.focus();
-    autoResize();
-  });
-});
-
+// ============================================================
+// Clear / Export / Refresh
+// ============================================================
 clearChatBtn.addEventListener('click', () => {
-  chat.innerHTML = `
-    <div class="welcome-msg">
-      <div class="welcome-icon">⚡</div>
-      <h2>Bienvenue sur Codapp</h2>
-      <p>Posez une question, sélectionnez une action rapide, ou entrez une commande.</p>
-      <div class="cmd-examples">
-        <code>explain core/orchestrator.js</code>
-        <code>fix agents/analyzer.js</code>
-        <code>test tools/fsTool.js</code>
-        <code>Crée une fonction de validation email</code>
-      </div>
-    </div>`;
-  chat.querySelectorAll('.cmd-examples code').forEach(code => {
-    code.addEventListener('click', () => {
-      userInput.value = code.textContent;
-      userInput.focus();
-      autoResize();
-    });
-  });
+  localStorage.removeItem(HISTORY_KEY);
+  state.conversationHistory = [];
+  chat.innerHTML = WELCOME_HTML;
+  bindExampleClicks();
 });
 
 refreshTree.addEventListener('click', loadFileTree);
+
+// Bouton Export (ajouté dynamiquement dans le topbar)
+const exportBtn = document.createElement('button');
+exportBtn.className = 'icon-btn';
+exportBtn.title     = 'Exporter en Markdown';
+exportBtn.textContent = '⬇';
+exportBtn.addEventListener('click', exportToMarkdown);
+$('topbar').querySelector('.topbar-actions').prepend(exportBtn);
 
 // ============================================================
 // Format helpers
@@ -758,29 +915,33 @@ refreshTree.addEventListener('click', loadFileTree);
 function formatContent(text) {
   if (!text) return '';
   let html = escapeHtml(String(text));
-  html = html.replace(/```(\w*)\n?([\s\S]*?)```/g, (_, lang, code) =>
-    `<pre><code class="language-${lang || 'text'}">${code.trim()}</code></pre>`);
-  html = html.replace(/`([^`]+)`/g, '<code>$1</code>');
+  // Code blocks — class pour Prism
+  html = html.replace(/```(\w*)\n?([\s\S]*?)```/g, (_, lang, code) => {
+    const cls = lang ? `language-${lang}` : 'language-text';
+    return `<pre><code class="${cls}">${code.trim()}</code></pre>`;
+  });
+  html = html.replace(/`([^`\n]+)`/g, '<code>$1</code>');
   html = html.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+  html = html.replace(/\*(.+?)\*/g, '<em>$1</em>');
   html = html.replace(/^### (.+)$/gm, '<h3>$1</h3>');
-  html = html.replace(/^## (.+)$/gm, '<h2>$1</h2>');
-  html = html.replace(/^# (.+)$/gm, '<h1>$1</h1>');
+  html = html.replace(/^## (.+)$/gm,  '<h2>$1</h2>');
+  html = html.replace(/^# (.+)$/gm,   '<h1>$1</h1>');
   html = html.replace(/^---$/gm, '<hr>');
   html = html.replace(/^[*-] (.+)$/gm, '<li>$1</li>');
-  html = html.replace(/(<li>.*<\/li>\n?)+/g, m => `<ul>${m}</ul>`);
+  html = html.replace(/(<li>.*?<\/li>\n?)+/g, m => `<ul>${m}</ul>`);
   html = html.replace(/^\d+\. (.+)$/gm, '<li>$1</li>');
-  html = html.replace(/\n(?!<[\/]?(ul|ol|li|h[123]|pre|hr))/g, '<br>');
+  html = html.replace(/\n(?!<[/]?(ul|ol|li|h[1-3]|pre|hr))/g, '<br>');
   return html;
 }
 
 function escapeHtml(str) {
   return String(str)
-    .replace(/&/g, '&amp;').replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    .replace(/&/g,'&amp;').replace(/</g,'&lt;')
+    .replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }
 
 function agentEmoji(name) {
-  const m = { analyzer:'🔎', generator:'✨', debugger:'🐛', optimizer:'🚀', tester:'🧪', filemanager:'📁', orchestrator:'⚡' };
+  const m = { analyzer:'🔎',generator:'✨',debugger:'🐛',optimizer:'🚀',tester:'🧪',filemanager:'📁',orchestrator:'⚡' };
   return m[name?.toLowerCase()] || '🤖';
 }
 
@@ -797,56 +958,35 @@ function fileIcon(name) {
 }
 
 function shortPath(p) {
-  const parts = p.replace(/\\/g, '/').split('/');
+  const parts = p.replace(/\\/g,'/').split('/');
   return parts.length > 3 ? '…/' + parts.slice(-2).join('/') : p;
 }
 
 // ============================================================
-// Sélecteur de modèle
+// Welcome HTML
 // ============================================================
-async function loadModels() {
-  try {
-    const data = await fetch('/api/models').then(r => r.json());
-    if (!data.ok || !modelSelect) return;
+const WELCOME_HTML = `
+  <div class="welcome-msg">
+    <div class="welcome-icon">⚡</div>
+    <h2>Bienvenue sur Codapp</h2>
+    <p>Posez une question, sélectionnez une action rapide, ou entrez une commande.</p>
+    <div class="cmd-examples">
+      <code>explain core/orchestrator.js</code>
+      <code>fix agents/analyzer.js</code>
+      <code>test tools/fsTool.js</code>
+      <code>Crée une fonction de validation email</code>
+    </div>
+  </div>`;
 
-    modelSelect.innerHTML = '';
-    const currentModel = localStorage.getItem('codapp_model') || '';
-
-    for (const m of data.models) {
-      const opt = document.createElement('option');
-      opt.value = m.id;
-      opt.textContent = m.name || m.id;
-      if (m.size) opt.textContent += ` — ${m.size}`;
-      if (m.id === currentModel) opt.selected = true;
-      modelSelect.appendChild(opt);
-    }
-
-    // Afficher les infos sur le provider
-    if (modelInfo) {
-      const icon = data.provider === 'ollama' ? '🟢 Ollama (local, gratuit, illimité)' : '🔵 Mistral API (payant à la consommation)';
-      modelInfo.innerHTML = `<span class="provider-badge">${icon}</span>`;
-      if (data.error) modelInfo.innerHTML += `<span class="provider-error"> — ${escapeHtml(data.error)}</span>`;
-    }
-  } catch { /* ignore */ }
+function bindExampleClicks() {
+  chat.querySelectorAll('.cmd-examples code').forEach(code => {
+    code.addEventListener('click', () => {
+      userInput.value = code.textContent;
+      userInput.focus();
+      autoResize();
+    });
+  });
 }
-
-applyModelBtn?.addEventListener('click', () => {
-  const model = modelSelect?.value;
-  if (!model) return;
-  localStorage.setItem('codapp_model', model);
-  // Envoyer au serveur via une commande config
-  fetch('/api/set-model', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model }),
-  }).catch(() => {});
-  applyModelBtn.textContent = '✓ Appliqué';
-  setTimeout(() => { applyModelBtn.textContent = 'Appliquer'; }, 2000);
-
-  // Mettre à jour le badge dans le topbar
-  agentLabel.textContent = `Modèle : ${model}`;
-  setTimeout(() => { agentLabel.textContent = 'Assistant IA'; }, 3000);
-});
 
 // ============================================================
 // Init
@@ -855,3 +995,8 @@ connectWS();
 loadStatus();
 loadFileTree();
 loadModels();
+restoreChatHistory();
+if (!chat.querySelector('.msg')) {
+  chat.innerHTML = WELCOME_HTML;
+}
+bindExampleClicks();
