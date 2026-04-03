@@ -5,6 +5,7 @@ import { fileURLToPath } from 'url';
 import { dirname, join, resolve } from 'path';
 import { readdir, stat } from 'fs/promises';
 import { Orchestrator } from '../core/orchestrator.js';
+import { AgentLoop } from '../core/agentLoop.js';
 import { resolveApiKey } from '../core/configManager.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -137,6 +138,80 @@ app.get('/api/memory', async (req, res) => {
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
   }
+});
+
+// POST /api/stream — streaming LLM via SSE (pas de tool calling, réponse rapide)
+app.post('/api/stream', async (req, res) => {
+  const { messages, projectRoot } = req.body;
+  if (!messages?.length) return res.status(400).json({ error: 'messages requis' });
+
+  const root = projectRoot ? resolve(projectRoot) : process.cwd();
+
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders();
+
+  try {
+    const apiKey = await resolveApiKey();
+    if (apiKey) process.env.MISTRAL_API_KEY = apiKey;
+
+    const orch = await getOrchestrator(root, { autoConfirm: true });
+
+    for await (const token of orch.llm.stream(messages)) {
+      res.write(`data: ${JSON.stringify({ delta: token })}\n\n`);
+    }
+    res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
+  } catch (err) {
+    res.write(`data: ${JSON.stringify({ error: err.message })}\n\n`);
+  } finally {
+    res.end();
+  }
+});
+
+// POST /api/agent — boucle agentique ReAct, steps via WebSocket
+app.post('/api/agent', async (req, res) => {
+  const { request, projectRoot } = req.body;
+  if (!request) return res.status(400).json({ error: 'request requis' });
+
+  const root = projectRoot ? resolve(projectRoot) : process.cwd();
+  const taskId = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+
+  // Réponse immédiate avec le taskId
+  res.json({ ok: true, taskId });
+
+  // Exécution asynchrone avec events WS
+  (async () => {
+    try {
+      const apiKey = await resolveApiKey();
+      if (apiKey) process.env.MISTRAL_API_KEY = apiKey;
+
+      const orch = await getOrchestrator(root, { autoConfirm: true });
+      const loop = new AgentLoop(orch.llm, orch.tools);
+
+      broadcast(wss, { type: 'agent_start', taskId, request });
+
+      const onStep = (step) => {
+        broadcast(wss, { type: 'agent_step', taskId, ...step });
+      };
+
+      const result = await loop.run(request, onStep);
+
+      broadcast(wss, {
+        type: 'agent_done',
+        taskId,
+        answer: result.answer,
+        steps: result.steps,
+        iterations: result.iterations,
+      });
+
+      await orch.logger.info('AgentLoop', `Tâche terminée en ${result.iterations} itérations`, {
+        steps: result.steps.length,
+      });
+    } catch (err) {
+      broadcast(wss, { type: 'agent_error', taskId, error: err.message });
+    }
+  })();
 });
 
 // WebSocket connection

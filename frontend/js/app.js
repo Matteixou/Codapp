@@ -1,5 +1,5 @@
 /* ============================================================
-   Codapp Web — Main App Logic
+   Codapp Web — App Logic v2 (Streaming + AgentLoop)
    ============================================================ */
 
 // ---- State ----
@@ -9,35 +9,42 @@ const state = {
   thinking: false,
   projectRoot: '',
   selectedFile: null,
-  pendingCmd: null, // { cmd, type }
+  pendingCmd: null,
 };
+
+// ---- WS task router : taskId → handler ----
+const taskHandlers = new Map();
+
+function registerTask(taskId, handler) {
+  taskHandlers.set(taskId, handler);
+}
 
 // ---- DOM refs ----
 const $ = (id) => document.getElementById(id);
-const chat        = $('chat');
-const userInput   = $('user-input');
-const sendBtn     = $('send-btn');
-const subInputs   = $('sub-inputs');
-const subCmdLabel = $('sub-cmd-label');
-const fileInput   = $('file-input');
-const descInput   = $('desc-input');
-const subRunBtn   = $('sub-run-btn');
-const subCancelBtn= $('sub-cancel-btn');
-const statusDot   = $('status-dot');
-const rootLabel   = $('root-label');
-const memShort    = $('mem-short');
-const memLong     = $('mem-long');
-const memIndex    = $('mem-index');
-const fileTree    = $('file-tree');
-const configPanel = $('config-panel');
-const configToggle= $('config-toggle');
-const apiKeyInput = $('api-key-input');
-const rootInput   = $('root-input');
+const chat         = $('chat');
+const userInput    = $('user-input');
+const sendBtn      = $('send-btn');
+const subInputs    = $('sub-inputs');
+const subCmdLabel  = $('sub-cmd-label');
+const fileInput    = $('file-input');
+const descInput    = $('desc-input');
+const subRunBtn    = $('sub-run-btn');
+const subCancelBtn = $('sub-cancel-btn');
+const statusDot    = $('status-dot');
+const rootLabel    = $('root-label');
+const memShort     = $('mem-short');
+const memLong      = $('mem-long');
+const memIndex     = $('mem-index');
+const fileTree     = $('file-tree');
+const configPanel  = $('config-panel');
+const configToggle = $('config-toggle');
+const apiKeyInput  = $('api-key-input');
+const rootInput    = $('root-input');
 const saveConfigBtn = $('save-config-btn');
 const applyRootBtn  = $('apply-root-btn');
-const agentLabel  = $('current-agent-label');
-const clearChatBtn= $('clear-chat-btn');
-const refreshTree = $('refresh-tree');
+const agentLabel   = $('current-agent-label');
+const clearChatBtn = $('clear-chat-btn');
+const refreshTree  = $('refresh-tree');
 
 // ============================================================
 // WebSocket
@@ -54,7 +61,6 @@ function connectWS() {
   state.ws.onclose = () => {
     state.connected = false;
     setStatus('offline');
-    // Reconnect after 3s
     setTimeout(connectWS, 3000);
   };
 
@@ -67,6 +73,16 @@ function connectWS() {
 }
 
 function handleWSMessage(msg) {
+  // Route vers le handler de tâche si taskId présent
+  if (msg.taskId && taskHandlers.has(msg.taskId)) {
+    taskHandlers.get(msg.taskId)(msg);
+    if (msg.type === 'agent_done' || msg.type === 'agent_error') {
+      taskHandlers.delete(msg.taskId);
+    }
+    return;
+  }
+
+  // Événements globaux
   if (msg.type === 'thinking') {
     setStatus('thinking');
     agentLabel.textContent = `En réflexion… (${msg.command})`;
@@ -107,7 +123,7 @@ async function loadStatus() {
     memShort.textContent = data.memory.shortTermCount ?? 0;
     memLong.textContent  = data.memory.longTermCount  ?? 0;
     memIndex.textContent = data.memory.hasIndex ? '✓' : '—';
-  } catch { /* server may not be ready */ }
+  } catch { /* server not ready */ }
 }
 
 async function loadFileTree() {
@@ -120,6 +136,9 @@ async function loadFileTree() {
   } catch { /* ignore */ }
 }
 
+// ============================================================
+// File tree
+// ============================================================
 function buildTreeNode(nodes, basePath) {
   const frag = document.createDocumentFragment();
   for (const node of nodes) {
@@ -155,14 +174,11 @@ function selectFile(path, el) {
   document.querySelectorAll('.tree-file.selected').forEach(n => n.classList.remove('selected'));
   el.classList.add('selected');
   state.selectedFile = path;
-  // If we're in sub-input mode for a file command, fill it
-  if (subInputs.classList.contains('hidden') === false) {
-    fileInput.value = path;
-  }
+  if (!subInputs.classList.contains('hidden')) fileInput.value = path;
 }
 
 // ============================================================
-// Chat rendering
+// Chat rendering helpers
 // ============================================================
 function removeWelcome() {
   const w = chat.querySelector('.welcome-msg');
@@ -188,23 +204,8 @@ function appendMsg(role, content, agentName = '') {
   bubble.className = 'msg-bubble';
   bubble.innerHTML = formatContent(content);
 
-  // Add copy buttons to code blocks
-  bubble.querySelectorAll('pre').forEach(pre => {
-    const wrapper = document.createElement('div');
-    const header2 = document.createElement('div');
-    header2.className = 'code-block-header';
-    const lang = pre.querySelector('code')?.className?.replace('language-', '') || 'code';
-    header2.innerHTML = `<span>${lang}</span><button class="copy-btn">Copier</button>`;
-    header2.querySelector('.copy-btn').onclick = () => {
-      navigator.clipboard.writeText(pre.textContent.trim());
-      header2.querySelector('.copy-btn').textContent = '✓ Copié';
-      setTimeout(() => { header2.querySelector('.copy-btn').textContent = 'Copier'; }, 2000);
-    };
-    pre.parentNode.insertBefore(wrapper, pre);
-    wrapper.appendChild(header2);
-    wrapper.appendChild(pre.cloneNode(true));
-    pre.remove();
-  });
+  // Copy buttons for code blocks
+  bubble.querySelectorAll('pre').forEach(pre => addCopyBtn(pre));
 
   div.appendChild(header);
   div.appendChild(bubble);
@@ -213,27 +214,21 @@ function appendMsg(role, content, agentName = '') {
   return div;
 }
 
-function appendThinking(command) {
-  removeWelcome();
-  const div = document.createElement('div');
-  div.className = 'msg msg-agent thinking-msg';
-  div.id = 'thinking-indicator';
-  div.innerHTML = `
-    <div class="msg-header"><span>Codapp</span></div>
-    <div class="msg-bubble">
-      <span class="thinking-dots">
-        <span>●</span><span>●</span><span>●</span>
-      </span>
-      <span style="font-size:12px;color:var(--text-muted);margin-left:8px">${command}…</span>
-    </div>`;
-  chat.appendChild(div);
-  scrollToBottom();
-  return div;
-}
-
-function removeThinking() {
-  const el = $('thinking-indicator');
-  if (el) el.remove();
+function addCopyBtn(pre) {
+  const wrapper = document.createElement('div');
+  const hdr = document.createElement('div');
+  hdr.className = 'code-block-header';
+  const lang = pre.querySelector('code')?.className?.replace('language-', '') || 'code';
+  hdr.innerHTML = `<span>${lang}</span><button class="copy-btn">Copier</button>`;
+  hdr.querySelector('.copy-btn').onclick = () => {
+    navigator.clipboard.writeText(pre.textContent.trim());
+    hdr.querySelector('.copy-btn').textContent = '✓ Copié';
+    setTimeout(() => { hdr.querySelector('.copy-btn').textContent = 'Copier'; }, 2000);
+  };
+  pre.parentNode.insertBefore(wrapper, pre);
+  wrapper.appendChild(hdr);
+  wrapper.appendChild(pre.cloneNode(true));
+  pre.remove();
 }
 
 function scrollToBottom() {
@@ -241,46 +236,299 @@ function scrollToBottom() {
 }
 
 // ============================================================
-// Result rendering
+// Typewriter effect (pour réponse finale de l'agent)
+// ============================================================
+function typewriterEffect(element, text, msPerTick = 5) {
+  return new Promise(resolve => {
+    if (!text) { element.innerHTML = ''; resolve(); return; }
+    let i = 0;
+    const CHUNK = 5;
+    function tick() {
+      if (i >= text.length) {
+        element.innerHTML = formatContent(text);
+        element.querySelectorAll('pre').forEach(addCopyBtn);
+        resolve();
+        return;
+      }
+      element.textContent = text.slice(0, i + CHUNK);
+      i += CHUNK;
+      setTimeout(tick, msPerTick);
+    }
+    tick();
+  });
+}
+
+// ============================================================
+// Étapes de l'agent (affiché pendant l'exécution)
+// ============================================================
+const TOOL_ICONS = {
+  read_file: '📖', write_file: '✍️', list_directory: '📂',
+  search_code: '🔍', run_command: '⚡', git_status: '📊', git_diff: '📋',
+};
+
+function appendAgentStep(container, msg) {
+  // Enlever l'indicateur de chargement initial
+  const thinking = container.querySelector('.agent-thinking');
+  if (thinking) thinking.remove();
+
+  const step = document.createElement('div');
+  step.className = 'agent-step new';
+  const icon = TOOL_ICONS[msg.tool] || '🔧';
+  const arg  = msg.args?.path || msg.args?.query || msg.args?.command || '';
+  step.innerHTML =
+    `<span class="step-icon">${icon}</span>` +
+    `<span class="step-tool">${escapeHtml(msg.tool)}</span>` +
+    (arg ? `<span class="step-arg">${escapeHtml(String(arg).slice(0, 60))}</span>` : '');
+  container.appendChild(step);
+  // Retirer l'animation après
+  setTimeout(() => step.classList.remove('new'), 400);
+}
+
+// ============================================================
+// Commande structurée (/api/command)
+// ============================================================
+async function sendCommand(command, args = [], options = {}) {
+  if (state.thinking) return;
+  state.thinking = true;
+  sendBtn.disabled = true;
+  setStatus('thinking');
+  agentLabel.textContent = `${command}…`;
+
+  // Bulle de chargement
+  const loadDiv = appendLoadingBubble(command);
+
+  try {
+    const res = await apiCommand(command, args, options);
+    loadDiv.remove();
+    const agentName = res.result?.agent || 'Orchestrator';
+    appendMsg('agent', renderResult(res.result), agentName);
+    loadStatus();
+  } catch (err) {
+    loadDiv.remove();
+    appendMsg('agent', `<span class="msg-status error">✗ Erreur : ${escapeHtml(err.message)}</span>`);
+  } finally {
+    state.thinking = false;
+    sendBtn.disabled = false;
+    setStatus('online');
+    agentLabel.textContent = 'Assistant IA';
+  }
+}
+
+function appendLoadingBubble(label) {
+  removeWelcome();
+  const div = document.createElement('div');
+  div.className = 'msg msg-agent';
+  div.innerHTML = `
+    <div class="msg-header"><span>Codapp</span></div>
+    <div class="msg-bubble">
+      <span class="thinking-dots"><span>●</span><span>●</span><span>●</span></span>
+      <span style="font-size:12px;color:var(--text-muted);margin-left:8px">${escapeHtml(label)}…</span>
+    </div>`;
+  chat.appendChild(div);
+  scrollToBottom();
+  return div;
+}
+
+// ============================================================
+// Streaming SSE (/api/stream) — réponses rapides sans outils
+// ============================================================
+async function sendStreamText(userText) {
+  if (state.thinking) return;
+  state.thinking = true;
+  sendBtn.disabled = true;
+  setStatus('thinking');
+  agentLabel.textContent = 'Génération…';
+
+  removeWelcome();
+
+  // Créer la bulle de streaming
+  const msgDiv = document.createElement('div');
+  msgDiv.className = 'msg msg-agent';
+  msgDiv.innerHTML = `
+    <div class="msg-header"><span>Codapp</span></div>
+    <div class="msg-bubble stream-bubble"></div>`;
+  chat.appendChild(msgDiv);
+  const bubble = msgDiv.querySelector('.stream-bubble');
+
+  let fullText = '';
+  let renderTimer = null;
+
+  function scheduleRender() {
+    if (renderTimer) return;
+    renderTimer = setTimeout(() => {
+      renderTimer = null;
+      bubble.textContent = fullText;
+      scrollToBottom();
+    }, 25);
+  }
+
+  try {
+    const res = await fetch('/api/stream', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        messages: [{ role: 'user', content: userText }],
+        projectRoot: state.projectRoot || undefined,
+      }),
+    });
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      buf += decoder.decode(value, { stream: true });
+      const lines = buf.split('\n');
+      buf = lines.pop();
+
+      for (const line of lines) {
+        if (!line.startsWith('data: ')) continue;
+        try {
+          const data = JSON.parse(line.slice(6));
+          if (data.done) break;
+          if (data.error) throw new Error(data.error);
+          if (data.delta) { fullText += data.delta; scheduleRender(); }
+        } catch (e) { if (e.message !== 'undefined') throw e; }
+      }
+    }
+
+    if (renderTimer) clearTimeout(renderTimer);
+    bubble.innerHTML = formatContent(fullText);
+    bubble.querySelectorAll('pre').forEach(addCopyBtn);
+    scrollToBottom();
+
+  } catch (err) {
+    bubble.innerHTML = `<span class="msg-status error">✗ ${escapeHtml(err.message)}</span>`;
+  } finally {
+    state.thinking = false;
+    sendBtn.disabled = false;
+    setStatus('online');
+    agentLabel.textContent = 'Assistant IA';
+    loadStatus();
+  }
+}
+
+// ============================================================
+// Boucle agentique (/api/agent) — tâches complexes avec outils
+// ============================================================
+async function sendAgentTask(userText) {
+  if (state.thinking) return;
+  state.thinking = true;
+  sendBtn.disabled = true;
+  setStatus('thinking');
+  agentLabel.textContent = 'Agent autonome…';
+
+  removeWelcome();
+
+  // Bulle de progression avec steps
+  const agentId = 'agent-' + Date.now();
+  const msgDiv = document.createElement('div');
+  msgDiv.className = 'msg msg-agent';
+  msgDiv.innerHTML = `
+    <div class="msg-header">
+      <span class="agent-badge orchestrator">⚡ Agent autonome</span>
+    </div>
+    <div class="msg-bubble" id="${agentId}">
+      <div class="agent-steps" id="${agentId}-steps">
+        <div class="agent-thinking">
+          <span class="thinking-dots"><span>●</span><span>●</span><span>●</span></span>
+          <span class="thinking-label">Analyse de la demande…</span>
+        </div>
+      </div>
+    </div>`;
+  chat.appendChild(msgDiv);
+  const bubble    = document.getElementById(agentId);
+  const stepsDiv  = document.getElementById(agentId + '-steps');
+
+  try {
+    const res = await fetch('/api/agent', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ request: userText, projectRoot: state.projectRoot || undefined }),
+    });
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.error || 'Erreur serveur');
+
+    const { taskId } = data;
+
+    await new Promise((resolve, reject) => {
+      registerTask(taskId, (msg) => {
+        if (msg.type === 'agent_step' && msg.tool) {
+          appendAgentStep(stepsDiv, msg);
+          scrollToBottom();
+        }
+        if (msg.type === 'agent_done') {
+          // Remplacer les steps par la réponse finale (typewriter)
+          const answerDiv = document.createElement('div');
+          answerDiv.className = 'agent-answer';
+          bubble.innerHTML = '';
+          bubble.appendChild(answerDiv);
+          scrollToBottom();
+
+          typewriterEffect(answerDiv, msg.answer || '').then(() => {
+            // Résumé des étapes en accordéon
+            if (msg.steps?.length) {
+              const details = document.createElement('details');
+              details.className = 'agent-steps-summary';
+              details.innerHTML =
+                `<summary>📋 ${msg.steps.length} action(s) · ${msg.iterations} itération(s)</summary>` +
+                `<div class="steps-list">${msg.steps.map(s =>
+                  `<div class="step-item"><code>${escapeHtml(s.tool)}</code> <span class="step-args">${escapeHtml(JSON.stringify(s.args))}</span></div>`
+                ).join('')}</div>`;
+              bubble.appendChild(details);
+            }
+            scrollToBottom();
+          });
+          resolve();
+        }
+        if (msg.type === 'agent_error') {
+          bubble.innerHTML = `<span class="msg-status error">✗ ${escapeHtml(msg.error)}</span>`;
+          reject(new Error(msg.error));
+        }
+      });
+    });
+
+  } catch (err) {
+    if (!bubble.querySelector('.msg-status')) {
+      bubble.innerHTML = `<span class="msg-status error">✗ ${escapeHtml(err.message)}</span>`;
+    }
+  } finally {
+    state.thinking = false;
+    sendBtn.disabled = false;
+    setStatus('online');
+    agentLabel.textContent = 'Assistant IA';
+    loadStatus();
+    scrollToBottom();
+  }
+}
+
+// ============================================================
+// Résultat d'une commande structurée
 // ============================================================
 function renderResult(result) {
   if (!result) return 'Aucun résultat';
   if (result.status === 'FAILED') {
-    return `<span class="msg-status error">✗ Erreur : ${escapeHtml(result.error || 'Inconnu')}</span>`;
+    return `<span class="msg-status error">✗ ${escapeHtml(result.error || 'Inconnu')}</span>`;
   }
-
   const data = result.data;
   if (!data) return `<span class="msg-status success">✓ Succès</span>`;
 
   switch (data.type) {
-    case 'explain':
-    case 'analysis':
-    case 'refactor':
-    case 'fix':
-    case 'diagnose':
-    case 'generate':
-    case 'optimize':
-    case 'audit':
-    case 'complexity':
+    case 'explain': case 'analysis': case 'refactor': case 'fix':
+    case 'diagnose': case 'generate': case 'optimize': case 'audit':
+    case 'complexity': case 'chat':
       return formatContent(data.content || data.response || JSON.stringify(data, null, 2));
 
-    case 'chat':
-      return formatContent(data.response || '');
-
     case 'index':
-      return `<span class="msg-status success">✓ Projet indexé</span>
-        <pre>${escapeHtml(JSON.stringify(data.stats, null, 2))}</pre>
-        ${data.summary ? `<pre>${escapeHtml(data.summary)}</pre>` : ''}`;
+      return `<span class="msg-status success">✓ Projet indexé</span>` +
+        `<pre>${escapeHtml(JSON.stringify(data.stats, null, 2))}</pre>` +
+        (data.summary ? `<pre>${escapeHtml(data.summary)}</pre>` : '');
 
-    case 'search':
-      return renderSearch(data);
-
-    case 'files':
-    case 'scan':
-      return `<pre>${escapeHtml(JSON.stringify(data, null, 2))}</pre>`;
-
-    case 'test':
-    case 'tests':
+    case 'search':    return renderSearch(data);
+    case 'test': case 'tests':
       return formatContent(data.content || data.tests || JSON.stringify(data));
 
     case 'run':
@@ -292,9 +540,7 @@ function renderResult(result) {
     case 'dry-run':
       return `<span class="msg-status info">🔵 DRY RUN — ${escapeHtml(data.message)}</span>`;
 
-    case 'plan':
-      return renderPlan(data);
-
+    case 'plan':      return renderPlan(data);
     case 'pipeline':
       return `<span class="msg-status success">✓ Pipeline terminé (${data.stepsCompleted} étapes)</span>`;
 
@@ -304,14 +550,14 @@ function renderResult(result) {
 }
 
 function renderSearch(data) {
-  let html = `<div style="margin-bottom:8px;color:var(--text-muted);font-size:12px">Résultats pour <code>${escapeHtml(data.query)}</code></div>`;
+  let html = `<div class="search-header">Résultats pour <code>${escapeHtml(data.query)}</code></div>`;
   if (!data.codeMatches?.length && !data.indexMatches?.length) {
-    return html + '<span style="color:var(--text-muted)">Aucun résultat trouvé</span>';
+    return html + '<span style="color:var(--text-muted)">Aucun résultat.</span>';
   }
   if (data.codeMatches?.length) {
-    html += `<strong>${data.codeMatches.length} correspondance(s) dans le code</strong><br>`;
+    html += `<strong>${data.codeMatches.length} correspondance(s)</strong>`;
     for (const m of data.codeMatches.slice(0, 5)) {
-      html += `<pre>${escapeHtml(m.file + ':' + (m.line || '') + '\n' + (m.content || ''))}</pre>`;
+      html += `<pre>${escapeHtml(`${m.file}:${m.line || ''}\n${m.content || ''}`)}</pre>`;
     }
   }
   if (data.indexMatches?.length) {
@@ -330,99 +576,16 @@ function renderPlan(data) {
   for (const step of data.steps) {
     html += `<li><strong>${escapeHtml(step.command)}</strong> — ${escapeHtml(step.description || '')}</li>`;
   }
-  html += '</ol>';
-  return html;
+  return html + '</ol>';
 }
 
 // ============================================================
-// Format helpers
+// Routage principal
 // ============================================================
-function formatContent(text) {
-  if (!text) return '';
-  // Escape first, then convert markdown-ish patterns
-  let html = escapeHtml(String(text));
-  // Code blocks
-  html = html.replace(/```(\w*)\n?([\s\S]*?)```/g, (_, lang, code) =>
-    `<pre><code class="language-${lang || 'text'}">${code.trim()}</code></pre>`
-  );
-  // Inline code
-  html = html.replace(/`([^`]+)`/g, '<code>$1</code>');
-  // Bold
-  html = html.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
-  // Headers
-  html = html.replace(/^### (.+)$/gm, '<h3>$1</h3>');
-  html = html.replace(/^## (.+)$/gm, '<h2>$1</h2>');
-  html = html.replace(/^# (.+)$/gm, '<h1>$1</h1>');
-  // HR
-  html = html.replace(/^---$/gm, '<hr>');
-  // Bullet lists
-  html = html.replace(/^[*-] (.+)$/gm, '<li>$1</li>');
-  html = html.replace(/(<li>.*<\/li>\n?)+/g, m => `<ul>${m}</ul>`);
-  // Numbered lists
-  html = html.replace(/^\d+\. (.+)$/gm, '<li>$1</li>');
-  // Line breaks (only outside block elements)
-  html = html.replace(/\n(?!<[\/]?(ul|ol|li|h[123]|pre|hr))/g, '<br>');
-  return html;
-}
-
-function escapeHtml(str) {
-  return String(str)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
-function agentEmoji(name) {
-  const map = {
-    analyzer: '🔎', generator: '✨', debugger: '🐛',
-    optimizer: '🚀', tester: '🧪', filemanager: '📁',
-    orchestrator: '⚡',
-  };
-  return map[name?.toLowerCase()] || '🤖';
-}
-
-function fileIcon(name) {
-  if (name.endsWith('.js') || name.endsWith('.mjs')) return '📜';
-  if (name.endsWith('.json'))  return '🔧';
-  if (name.endsWith('.md'))    return '📄';
-  if (name.endsWith('.css'))   return '🎨';
-  if (name.endsWith('.html'))  return '🌐';
-  if (name.endsWith('.ts'))    return '📘';
-  if (name.endsWith('.py'))    return '🐍';
-  if (name.endsWith('.env') || name.includes('.env')) return '🔑';
-  return '📃';
-}
-
-function shortPath(p) {
-  const parts = p.replace(/\\/g, '/').split('/');
-  return parts.length > 3 ? '…/' + parts.slice(-2).join('/') : p;
-}
-
-// ============================================================
-// Send command
-// ============================================================
-async function sendCommand(command, args = [], options = {}) {
-  if (state.thinking) return;
-  state.thinking = true;
-  sendBtn.disabled = true;
-
-  const thinking = appendThinking(command);
-
-  try {
-    const res = await apiCommand(command, args, options);
-    removeThinking();
-    const agentName = res.result?.agent || 'Orchestrator';
-    appendMsg('agent', renderResult(res.result), agentName);
-    loadStatus();
-  } catch (err) {
-    removeThinking();
-    appendMsg('agent', `<span class="msg-status error">✗ Erreur réseau : ${escapeHtml(err.message)}</span>`);
-  } finally {
-    state.thinking = false;
-    sendBtn.disabled = false;
-  }
-}
+const KNOWN_CMDS = new Set([
+  'explain','scan','create','refactor','fix','diagnose','read','run',
+  'index','search','plan','watch','test','runtest','optimize','audit','complexity',
+]);
 
 async function handleSend() {
   const text = userInput.value.trim();
@@ -430,38 +593,39 @@ async function handleSend() {
 
   userInput.value = '';
   autoResize();
-  appendMsg('user', escapeHtml(text));
 
-  // Parse "command arg1 arg2" pattern
-  const parts = text.match(/^(\w+)\s+(.+)$/) || [];
-  const knownCmds = ['explain','scan','create','refactor','fix','diagnose','read','run','index',
-                     'search','plan','watch','test','runtest','optimize','audit','complexity','ask'];
+  const firstWord = text.split(/\s+/)[0].toLowerCase();
+  const rest      = text.slice(firstWord.length).trim();
 
-  if (parts.length && knownCmds.includes(parts[1])) {
-    await sendCommand(parts[1], [parts[2]]);
-  } else if (knownCmds.includes(text)) {
-    await sendCommand(text, []);
+  if (KNOWN_CMDS.has(firstWord) && rest) {
+    // "explain path/to/file.js"
+    appendMsg('user', escapeHtml(text));
+    await sendCommand(firstWord, [rest]);
+  } else if (KNOWN_CMDS.has(text.toLowerCase())) {
+    // Commande seule sans argument
+    appendMsg('user', `<code>${escapeHtml(text)}</code>`);
+    await sendCommand(text.toLowerCase(), []);
   } else {
-    await sendCommand('ask', [text]);
+    // Langage naturel → Agent autonome
+    appendMsg('user', escapeHtml(text));
+    await sendAgentTask(text);
   }
 }
 
 // ============================================================
-// Quick action buttons
+// Boutons d'action rapide
 // ============================================================
 document.querySelectorAll('.action-btn').forEach(btn => {
   btn.addEventListener('click', () => {
-    const cmd = btn.dataset.cmd;
+    const cmd  = btn.dataset.cmd;
     const type = btn.dataset.type;
 
     if (type === 'none') {
-      // Run immediately (e.g. index)
       appendMsg('user', `<code>${cmd}</code>`);
       sendCommand(cmd, []);
       return;
     }
 
-    // Show sub-inputs
     subCmdLabel.textContent = cmd;
     subInputs.classList.remove('hidden');
     fileInput.classList.remove('hidden');
@@ -472,7 +636,7 @@ document.querySelectorAll('.action-btn').forEach(btn => {
       descInput.classList.remove('hidden');
       descInput.placeholder = 'Description du fichier à créer…';
     } else if (type === 'dir') {
-      fileInput.placeholder = 'Dossier (ex: src/) ou laissez vide pour tout le projet';
+      fileInput.placeholder = 'Dossier (ex: src/) ou vide pour tout le projet';
       descInput.classList.add('hidden');
     } else {
       fileInput.placeholder = 'chemin/vers/fichier.js';
@@ -489,20 +653,17 @@ fileInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') runSubCmd(
 
 function runSubCmd() {
   if (!state.pendingCmd) return;
-  const { cmd, type } = state.pendingCmd;
+  const { cmd } = state.pendingCmd;
   const file = fileInput.value.trim();
   const desc = descInput.value.trim();
   const args = file ? [file] : [];
   const options = desc ? { description: desc } : {};
 
-  const label = file ? `${cmd} ${file}` : cmd;
-  appendMsg('user', `<code>${escapeHtml(label)}</code>`);
-
+  appendMsg('user', `<code>${escapeHtml(file ? `${cmd} ${file}` : cmd)}</code>`);
   subInputs.classList.add('hidden');
   fileInput.value = '';
   descInput.value = '';
   state.pendingCmd = null;
-
   sendCommand(cmd, args, options);
 }
 
@@ -514,9 +675,7 @@ subCancelBtn.addEventListener('click', () => {
 // ============================================================
 // Config panel
 // ============================================================
-configToggle.addEventListener('click', () => {
-  configPanel.classList.toggle('hidden');
-});
+configToggle.addEventListener('click', () => configPanel.classList.toggle('hidden'));
 
 saveConfigBtn.addEventListener('click', async () => {
   const key = apiKeyInput.value.trim();
@@ -531,9 +690,7 @@ saveConfigBtn.addEventListener('click', async () => {
 applyRootBtn.addEventListener('click', async () => {
   const root = rootInput.value.trim();
   if (!root) return;
-  // Clear orchestrator cache when root changes
   state.projectRoot = root;
-  orchestrators?.clear?.();
   await loadStatus();
   await loadFileTree();
   applyRootBtn.textContent = '✓ Appliqué';
@@ -541,7 +698,7 @@ applyRootBtn.addEventListener('click', async () => {
 });
 
 // ============================================================
-// Keyboard shortcuts
+// Clavier / input
 // ============================================================
 sendBtn.addEventListener('click', handleSend);
 
@@ -559,7 +716,7 @@ function autoResize() {
   userInput.style.height = Math.min(userInput.scrollHeight, 160) + 'px';
 }
 
-// Click on example commands
+// Exemples cliquables
 document.querySelectorAll('.cmd-examples code').forEach(code => {
   code.addEventListener('click', () => {
     userInput.value = code.textContent;
@@ -568,7 +725,6 @@ document.querySelectorAll('.cmd-examples code').forEach(code => {
   });
 });
 
-// Clear chat
 clearChatBtn.addEventListener('click', () => {
   chat.innerHTML = `
     <div class="welcome-msg">
@@ -582,7 +738,6 @@ clearChatBtn.addEventListener('click', () => {
         <code>Crée une fonction de validation email</code>
       </div>
     </div>`;
-  // Re-bind example clicks
   chat.querySelectorAll('.cmd-examples code').forEach(code => {
     code.addEventListener('click', () => {
       userInput.value = code.textContent;
@@ -592,8 +747,56 @@ clearChatBtn.addEventListener('click', () => {
   });
 });
 
-// Refresh file tree
 refreshTree.addEventListener('click', loadFileTree);
+
+// ============================================================
+// Format helpers
+// ============================================================
+function formatContent(text) {
+  if (!text) return '';
+  let html = escapeHtml(String(text));
+  html = html.replace(/```(\w*)\n?([\s\S]*?)```/g, (_, lang, code) =>
+    `<pre><code class="language-${lang || 'text'}">${code.trim()}</code></pre>`);
+  html = html.replace(/`([^`]+)`/g, '<code>$1</code>');
+  html = html.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+  html = html.replace(/^### (.+)$/gm, '<h3>$1</h3>');
+  html = html.replace(/^## (.+)$/gm, '<h2>$1</h2>');
+  html = html.replace(/^# (.+)$/gm, '<h1>$1</h1>');
+  html = html.replace(/^---$/gm, '<hr>');
+  html = html.replace(/^[*-] (.+)$/gm, '<li>$1</li>');
+  html = html.replace(/(<li>.*<\/li>\n?)+/g, m => `<ul>${m}</ul>`);
+  html = html.replace(/^\d+\. (.+)$/gm, '<li>$1</li>');
+  html = html.replace(/\n(?!<[\/]?(ul|ol|li|h[123]|pre|hr))/g, '<br>');
+  return html;
+}
+
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function agentEmoji(name) {
+  const m = { analyzer:'🔎', generator:'✨', debugger:'🐛', optimizer:'🚀', tester:'🧪', filemanager:'📁', orchestrator:'⚡' };
+  return m[name?.toLowerCase()] || '🤖';
+}
+
+function fileIcon(name) {
+  if (/\.(js|mjs)$/.test(name)) return '📜';
+  if (/\.json$/.test(name))  return '🔧';
+  if (/\.md$/.test(name))    return '📄';
+  if (/\.css$/.test(name))   return '🎨';
+  if (/\.html$/.test(name))  return '🌐';
+  if (/\.ts$/.test(name))    return '📘';
+  if (/\.py$/.test(name))    return '🐍';
+  if (/\.env/.test(name))    return '🔑';
+  return '📃';
+}
+
+function shortPath(p) {
+  const parts = p.replace(/\\/g, '/').split('/');
+  return parts.length > 3 ? '…/' + parts.slice(-2).join('/') : p;
+}
 
 // ============================================================
 // Init
