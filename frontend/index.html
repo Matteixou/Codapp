@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Codapp — AI Developer Assistant</title>
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+  <div id="app">
+
+    <!-- Sidebar -->
+    <aside id="sidebar">
+      <div class="sidebar-header">
+        <div class="logo">
+          <span class="logo-icon">⚡</span>
+          <span class="logo-text">Codapp</span>
+          <span id="status-dot" class="status-dot offline" title="WebSocket status"></span>
+        </div>
+        <div class="project-root" id="project-root-display" title="Projet actif">
+          <span class="icon">📁</span>
+          <span id="root-label">Chargement...</span>
+        </div>
+      </div>
+
+      <!-- Quick actions -->
+      <nav class="sidebar-section">
+        <div class="section-label">Actions rapides</div>
+        <div class="action-grid">
+          <button class="action-btn" data-cmd="scan" data-type="dir" title="Scanner le projet">
+            <span class="icon">🔍</span> Scanner
+          </button>
+          <button class="action-btn" data-cmd="index" data-type="none" title="Indexer le projet">
+            <span class="icon">📚</span> Indexer
+          </button>
+          <button class="action-btn" data-cmd="explain" data-type="file" title="Expliquer un fichier">
+            <span class="icon">💡</span> Expliquer
+          </button>
+          <button class="action-btn" data-cmd="fix" data-type="file" title="Corriger un fichier">
+            <span class="icon">🔧</span> Corriger
+          </button>
+          <button class="action-btn" data-cmd="optimize" data-type="file" title="Optimiser un fichier">
+            <span class="icon">🚀</span> Optimiser
+          </button>
+          <button class="action-btn" data-cmd="test" data-type="file" title="Générer des tests">
+            <span class="icon">🧪</span> Tests
+          </button>
+          <button class="action-btn" data-cmd="audit" data-type="dir" title="Audit performance">
+            <span class="icon">📊</span> Audit
+          </button>
+          <button class="action-btn" data-cmd="create" data-type="create" title="Créer un fichier">
+            <span class="icon">✨</span> Créer
+          </button>
+        </div>
+      </nav>
+
+      <!-- File tree -->
+      <nav class="sidebar-section flex-grow">
+        <div class="section-label">
+          Fichiers
+          <button id="refresh-tree" class="icon-btn" title="Rafraîchir">↺</button>
+        </div>
+        <div id="file-tree" class="file-tree"></div>
+      </nav>
+
+      <!-- Memory info -->
+      <div class="sidebar-section sidebar-footer">
+        <div class="section-label">Mémoire</div>
+        <div id="memory-info" class="memory-info">
+          <div class="mem-row"><span>Court terme</span><span id="mem-short">0</span></div>
+          <div class="mem-row"><span>Long terme</span><span id="mem-long">0</span></div>
+          <div class="mem-row"><span>Index projet</span><span id="mem-index">—</span></div>
+        </div>
+        <button id="clear-chat-btn" class="secondary-btn">Vider le chat</button>
+      </div>
+    </aside>
+
+    <!-- Main content -->
+    <main id="main">
+      <header id="topbar">
+        <div class="topbar-title">
+          <span id="current-agent-label">Assistant IA</span>
+        </div>
+        <div class="topbar-actions">
+          <button id="config-toggle" class="icon-btn" title="Configuration">⚙</button>
+        </div>
+      </header>
+
+      <!-- Config panel (hidden by default) -->
+      <div id="config-panel" class="config-panel hidden">
+        <div class="config-row">
+          <label for="api-key-input">Clé API Mistral</label>
+          <input type="password" id="api-key-input" placeholder="sk-..." autocomplete="off" />
+          <button id="save-config-btn" class="primary-btn">Sauvegarder</button>
+        </div>
+        <div class="config-row">
+          <label for="root-input">Dossier projet</label>
+          <input type="text" id="root-input" placeholder="/chemin/vers/projet" />
+          <button id="apply-root-btn" class="primary-btn">Appliquer</button>
+        </div>
+      </div>
+
+      <!-- Chat messages -->
+      <div id="chat" class="chat-area">
+        <div class="welcome-msg">
+          <div class="welcome-icon">⚡</div>
+          <h2>Bienvenue sur Codapp</h2>
+          <p>Posez une question, sélectionnez une action rapide, ou entrez une commande.</p>
+          <div class="cmd-examples">
+            <code>explain core/orchestrator.js</code>
+            <code>fix agents/analyzer.js</code>
+            <code>test tools/fsTool.js</code>
+            <code>Crée une fonction de validation email</code>
+          </div>
+        </div>
+      </div>
+
+      <!-- Input bar -->
+      <div id="input-area" class="input-area">
+        <!-- Dynamic sub-inputs shown for file-based commands -->
+        <div id="sub-inputs" class="sub-inputs hidden">
+          <div class="sub-input-row">
+            <span id="sub-cmd-label" class="sub-label">explain</span>
+            <input type="text" id="file-input" class="file-input" placeholder="chemin/vers/fichier.js" />
+            <input type="text" id="desc-input" class="desc-input hidden" placeholder="Description..." />
+            <button id="sub-run-btn" class="primary-btn">Lancer</button>
+            <button id="sub-cancel-btn" class="cancel-btn">✕</button>
+          </div>
+        </div>
+        <div class="main-input-row">
+          <textarea
+            id="user-input"
+            class="user-input"
+            rows="1"
+            placeholder="Posez une question ou entrez une commande (ex: explain app.js)…"
+          ></textarea>
+          <button id="send-btn" class="send-btn" title="Envoyer">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="22" y1="2" x2="11" y2="13"></line>
+              <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+            </svg>
+          </button>
+        </div>
+        <div class="input-hint">
+          Appuyez sur <kbd>Enter</kbd> pour envoyer · <kbd>Shift+Enter</kbd> pour nouvelle ligne
+        </div>
+      </div>
+    </main>
+
+  </div>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>
