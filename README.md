@@ -18,6 +18,7 @@ Un assistant développeur IA **multi-agents**, **autonome** et **open-source** q
 - [Ollama — mode 100% gratuit](#ollama--mode-100-gratuit)
 - [Extension VS Code](#extension-vs-code)
 - [Structure du projet](#structure-du-projet)
+- [Roadmap — V2](#roadmap--v2)
 
 ---
 
@@ -423,6 +424,26 @@ Codapp intègre plusieurs couches de protection :
 - **Matrice de permissions** — chaque action est classée SAFE, CONFIRM ou BLOCKED
 - **Mode dry-run** — `--dry-run` simule toutes les modifications sans les appliquer
 - **Confirmation interactive** — les écritures de fichiers montrent un diff avant de modifier
+
+---
+
+## Roadmap — V2
+
+La prochaine version majeure de Codapp sera centrée sur une **intégration native VS Code** complète, permettant d'utiliser l'assistant directement dans l'éditeur sans passer par l'interface web.
+
+### Ce qui est prévu pour la V2
+
+| Fonctionnalité | Description |
+|---|---|
+| **Extension VS Code native** | Panel Codapp intégré dans la sidebar de VS Code |
+| **Commandes contextuelles** | Clic droit sur un fichier → Expliquer / Corriger / Optimiser / Tester |
+| **Inline suggestions** | Suggestions de code directement dans l'éditeur, à la façon Copilot |
+| **Chat dans VS Code** | Interface de chat embarquée dans un onglet VS Code |
+| **Diagnostic automatique** | Détection des erreurs en temps réel et correction proposée via l'agent |
+| **Sync avec l'interface web** | Session partagée entre VS Code et l'interface web |
+| **Authentification intégrée** | Login/logout directement depuis l'extension |
+
+> **V2 en cours de développement** — les contributions sont les bienvenues.
 
 ---
 
