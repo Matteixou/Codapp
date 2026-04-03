@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Inscription — Codapp</title>
+  <link rel="stylesheet" href="/css/auth.css" />
+</head>
+<body>
+  <div class="auth-page">
+
+    <!-- Logo -->
+    <a href="/login.html" class="auth-logo">
+      <span class="auth-logo-icon">⚡</span>
+      <span class="auth-logo-text">Codapp</span>
+    </a>
+
+    <!-- Card -->
+    <div class="auth-card">
+      <h1 class="auth-card-title">Créer un compte</h1>
+      <p class="auth-card-subtitle">Rejoignez Codapp pour accéder à votre assistant développeur IA.</p>
+
+      <!-- Alert -->
+      <div id="alert" class="auth-alert error" role="alert" aria-live="polite">
+        <span class="alert-icon" id="alert-icon">✕</span>
+        <span id="alert-msg"></span>
+      </div>
+
+      <!-- Form -->
+      <form id="register-form" class="auth-form" novalidate>
+
+        <div class="form-group">
+          <label class="form-label" for="username">Nom d'utilisateur</label>
+          <input
+            id="username"
+            name="username"
+            type="text"
+            class="form-input"
+            placeholder="votre_pseudo"
+            autocomplete="username"
+            autocapitalize="none"
+            spellcheck="false"
+            required
+          />
+          <span class="form-hint">Lettres, chiffres, _ . - (min 3 caractères)</span>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="password">Mot de passe</label>
+          <div class="input-wrapper">
+            <input
+              id="password"
+              name="password"
+              type="password"
+              class="form-input"
+              placeholder="••••••••"
+              autocomplete="new-password"
+              required
+            />
+            <button type="button" class="toggle-password" id="toggle-pw" aria-label="Voir le mot de passe">
+              <svg id="eye-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                <circle cx="12" cy="12" r="3"></circle>
+              </svg>
+            </button>
+          </div>
+          <!-- Jauge force -->
+          <div class="password-strength strength-0" id="strength-bar">
+            <div class="password-strength-bar"></div>
+          </div>
+          <span class="form-hint" id="strength-label">Min 6 caractères</span>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="confirm">Confirmer le mot de passe</label>
+          <div class="input-wrapper">
+            <input
+              id="confirm"
+              name="confirm"
+              type="password"
+              class="form-input"
+              placeholder="••••••••"
+              autocomplete="new-password"
+              required
+            />
+            <button type="button" class="toggle-password" id="toggle-confirm" aria-label="Voir la confirmation">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                <circle cx="12" cy="12" r="3"></circle>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <button type="submit" class="auth-btn" id="submit-btn">
+          <span class="spinner"></span>
+          <span class="btn-text">Créer mon compte</span>
+        </button>
+
+      </form>
+    </div>
+
+    <!-- Footer link -->
+    <div class="auth-footer">
+      Déjà un compte ?
+      <a href="/login.html">Se connecter</a>
+    </div>
+
+  </div>
+
+  <script src="/js/auth.js"></script>
+  <script>
+    initRegisterPage();
+  </script>
+</body>
+</html>

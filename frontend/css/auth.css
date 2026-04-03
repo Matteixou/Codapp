@@ -1,0 +1,299 @@
+/* ============================================================
+   Codapp — Auth pages (login / register)
+   Même palette GitHub Dark que style.css
+   ============================================================ */
+
+:root {
+  --bg-canvas:      #0d1117;
+  --bg-surface:     #161b22;
+  --bg-overlay:     #1c2128;
+  --bg-muted:       #21262d;
+  --border:         #30363d;
+  --border-muted:   #21262d;
+  --text-primary:   #e6edf3;
+  --text-secondary: #8b949e;
+  --text-muted:     #6e7681;
+  --accent:         #388bfd;
+  --accent-hover:   #58a6ff;
+  --accent-subtle:  #1f3358;
+  --green:          #3fb950;
+  --green-subtle:   #1a3425;
+  --red:            #f85149;
+  --red-subtle:     #3d1a1a;
+  --yellow:         #d29922;
+  --radius:         6px;
+  --radius-lg:      10px;
+  --font-sans:      -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  --font-mono:      'SF Mono', 'Fira Code', 'Cascadia Code', Consolas, monospace;
+  --transition:     0.15s ease;
+}
+
+/* ── Reset ── */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+html, body {
+  height: 100%;
+  font-family: var(--font-sans);
+  font-size: 14px;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  line-height: 1.5;
+}
+
+/* ── Fond animé subtle ── */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  background:
+    radial-gradient(ellipse 80% 60% at 50% -10%, rgba(56,139,253,.08), transparent),
+    radial-gradient(ellipse 60% 40% at 80% 110%, rgba(63,185,80,.05), transparent);
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* ── Page wrapper ── */
+.auth-page {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px;
+  position: relative;
+  z-index: 1;
+}
+
+/* ── Logo header ── */
+.auth-logo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 28px;
+  text-decoration: none;
+}
+.auth-logo-icon {
+  font-size: 32px;
+  line-height: 1;
+  filter: drop-shadow(0 0 12px rgba(56,139,253,.4));
+}
+.auth-logo-text {
+  font-size: 24px;
+  font-weight: 700;
+  color: var(--text-primary);
+  letter-spacing: -0.5px;
+}
+
+/* ── Card ── */
+.auth-card {
+  width: 100%;
+  max-width: 400px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 28px 28px 24px;
+  box-shadow: 0 8px 32px rgba(0,0,0,0.5);
+}
+
+.auth-card-title {
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin-bottom: 4px;
+}
+.auth-card-subtitle {
+  font-size: 13px;
+  color: var(--text-secondary);
+  margin-bottom: 24px;
+}
+
+/* ── Form ── */
+.auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.form-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.form-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.form-input {
+  width: 100%;
+  padding: 9px 12px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text-primary);
+  font-size: 14px;
+  font-family: var(--font-sans);
+  outline: none;
+  transition: border-color var(--transition), box-shadow var(--transition);
+}
+.form-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(56,139,253,.15);
+}
+.form-input::placeholder { color: var(--text-muted); }
+.form-input.error { border-color: var(--red); }
+.form-input.error:focus { box-shadow: 0 0 0 3px rgba(248,81,73,.15); }
+
+/* Hint sous l'input */
+.form-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+/* ── Bouton principal ── */
+.auth-btn {
+  width: 100%;
+  padding: 10px 16px;
+  background: var(--accent);
+  border: none;
+  border-radius: var(--radius);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--transition), transform 0.1s ease;
+  font-family: var(--font-sans);
+  margin-top: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.auth-btn:hover { background: var(--accent-hover); }
+.auth-btn:active { transform: scale(0.98); }
+.auth-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  transform: none;
+}
+.auth-btn .spinner {
+  width: 16px;
+  height: 16px;
+  border: 2px solid rgba(255,255,255,.3);
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+  display: none;
+}
+.auth-btn.loading .spinner { display: block; }
+.auth-btn.loading .btn-text { display: none; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* ── Message d'erreur / succès ── */
+.auth-alert {
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  font-size: 13px;
+  display: none;
+  align-items: flex-start;
+  gap: 8px;
+  animation: fadeIn .2s ease;
+}
+.auth-alert.show { display: flex; }
+.auth-alert.error {
+  background: var(--red-subtle);
+  border: 1px solid rgba(248,81,73,.35);
+  color: var(--red);
+}
+.auth-alert.success {
+  background: var(--green-subtle);
+  border: 1px solid rgba(63,185,80,.35);
+  color: var(--green);
+}
+.auth-alert .alert-icon { flex-shrink: 0; font-size: 15px; }
+@keyframes fadeIn { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+
+/* ── Divider ── */
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 4px 0;
+}
+.auth-divider::before,
+.auth-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+.auth-divider span {
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+/* ── Lien bas de carte ── */
+.auth-footer {
+  text-align: center;
+  margin-top: 20px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.auth-footer a {
+  color: var(--accent-hover);
+  text-decoration: none;
+  font-weight: 500;
+  transition: color var(--transition);
+}
+.auth-footer a:hover { color: var(--text-primary); text-decoration: underline; }
+
+/* ── Jaugeot force du mot de passe ── */
+.password-strength {
+  height: 3px;
+  border-radius: 2px;
+  background: var(--border);
+  overflow: hidden;
+  margin-top: 4px;
+  transition: all var(--transition);
+}
+.password-strength-bar {
+  height: 100%;
+  width: 0%;
+  border-radius: 2px;
+  transition: width 0.3s ease, background 0.3s ease;
+}
+.strength-0 .password-strength-bar { width: 0%; background: var(--border); }
+.strength-1 .password-strength-bar { width: 25%; background: var(--red); }
+.strength-2 .password-strength-bar { width: 50%; background: var(--yellow); }
+.strength-3 .password-strength-bar { width: 75%; background: var(--yellow); }
+.strength-4 .password-strength-bar { width: 100%; background: var(--green); }
+
+/* ── Toggle visibilité mot de passe ── */
+.input-wrapper {
+  position: relative;
+  display: flex;
+}
+.input-wrapper .form-input { padding-right: 40px; }
+.toggle-password {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 4px;
+  display: flex;
+  align-items: center;
+  transition: color var(--transition);
+}
+.toggle-password:hover { color: var(--text-secondary); }
+.toggle-password svg { width: 16px; height: 16px; }
+
+/* ── Scrollbar ── */
+::-webkit-scrollbar { width: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }

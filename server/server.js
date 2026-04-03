@@ -8,6 +8,7 @@ import { Orchestrator } from '../core/orchestrator.js';
 import { AgentLoop } from '../core/agentLoop.js';
 import { resolveApiKey, loadDotEnv } from '../core/configManager.js';
 import { isOllama } from '../core/modelProfiles.js';
+import { register, login, logout, authMiddleware, countUsers } from './auth.js';
 
 // Charger le .env dès le démarrage (avant tout appel LLM)
 loadDotEnv(process.cwd());
@@ -20,7 +21,47 @@ const server = createServer(app);
 const wss = new WebSocketServer({ server });
 
 app.use(express.json());
+
+// ── Routes d'authentification (publiques, avant tout middleware) ──
+// POST /auth/register
+app.post('/auth/register', async (req, res) => {
+  const { username, password } = req.body;
+  if (!username || !password) {
+    return res.status(400).json({ ok: false, error: 'Champs requis : username, password' });
+  }
+  const result = await register(username, password);
+  res.status(result.ok ? 200 : 400).json(result);
+});
+
+// POST /auth/login
+app.post('/auth/login', async (req, res) => {
+  const { username, password } = req.body;
+  if (!username || !password) {
+    return res.status(400).json({ ok: false, error: 'Champs requis : username, password' });
+  }
+  const result = await login(username, password);
+  res.status(result.ok ? 200 : 401).json(result);
+});
+
+// POST /auth/logout
+app.post('/auth/logout', async (req, res) => {
+  const authHeader = req.headers['authorization'] || '';
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
+  if (token) await logout(token);
+  res.json({ ok: true });
+});
+
+// GET /auth/status — savoir si au moins un compte existe (premier lancement)
+app.get('/auth/status', async (_req, res) => {
+  const count = await countUsers();
+  res.json({ ok: true, hasUsers: count > 0 });
+});
+
+// Fichiers statiques publics (login.html, register.html, css/auth.css, js/auth.js)
 app.use(express.static(FRONTEND_DIR));
+
+// ── Protéger toutes les routes /api/* avec le middleware auth ──
+app.use('/api', authMiddleware());
 
 // Broadcast to all connected WebSocket clients
 function broadcast(wss, data) {

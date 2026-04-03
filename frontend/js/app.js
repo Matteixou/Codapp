@@ -6,6 +6,43 @@
    ============================================================ */
 
 // ============================================================
+// Auth — vérification au démarrage
+// ============================================================
+(function checkAuth() {
+  const token = localStorage.getItem('codapp_auth_token');
+  if (!token) {
+    window.location.href = '/login.html';
+    throw new Error('Redirect to login'); // Stop script execution
+  }
+})();
+
+// Helper : retourne l'en-tête Authorization pour toutes les requêtes API
+function authHeaders(extra = {}) {
+  const token = localStorage.getItem('codapp_auth_token');
+  return { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}`, ...extra };
+}
+
+// En cas de réponse 401 : déconnexion propre
+function handleUnauthorized() {
+  localStorage.removeItem('codapp_auth_token');
+  localStorage.removeItem('codapp_username');
+  window.location.href = '/login.html';
+}
+
+// Wrapper fetch qui gère automatiquement le 401
+async function apiFetch(url, options = {}) {
+  const res = await fetch(url, {
+    ...options,
+    headers: authHeaders(options.headers || {}),
+  });
+  if (res.status === 401) {
+    handleUnauthorized();
+    throw new Error('Unauthorized');
+  }
+  return res;
+}
+
+// ============================================================
 // State
 // ============================================================
 const state = {
@@ -137,9 +174,8 @@ function setStatus(s) {
 // API
 // ============================================================
 async function apiCommand(command, args = [], options = {}) {
-  const res = await fetch('/api/command', {
+  const res = await apiFetch('/api/command', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ command, args, options, projectRoot: state.projectRoot || undefined }),
   });
   return res.json();
@@ -148,7 +184,7 @@ async function apiCommand(command, args = [], options = {}) {
 async function loadStatus() {
   try {
     const q = state.projectRoot ? `?root=${encodeURIComponent(state.projectRoot)}` : '';
-    const data = await fetch('/api/status' + q).then(r => r.json());
+    const data = await apiFetch('/api/status' + q).then(r => r.json());
     if (!data.ok) return;
     state.projectRoot = data.projectRoot;
     rootLabel.textContent = shortPath(data.projectRoot);
@@ -163,7 +199,7 @@ async function loadStatus() {
 async function loadFileTree() {
   try {
     const q = state.projectRoot ? `?root=${encodeURIComponent(state.projectRoot)}` : '';
-    const data = await fetch('/api/files' + q).then(r => r.json());
+    const data = await apiFetch('/api/files' + q).then(r => r.json());
     if (!data.ok) return;
     state.filePaths = [];
     fileTree.innerHTML = '';
@@ -464,9 +500,8 @@ async function sendStreamText(userText) {
   };
 
   try {
-    const res = await fetch('/api/stream', {
+    const res = await apiFetch('/api/stream', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         messages:    state.conversationHistory,
         projectRoot: state.projectRoot || undefined,
@@ -550,9 +585,8 @@ async function sendAgentTask(userText) {
   const stepsDiv = document.getElementById(agentId + '-steps');
 
   try {
-    const res = await fetch('/api/agent', {
+    const res = await apiFetch('/api/agent', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ request: userText, projectRoot: state.projectRoot || undefined }),
     });
     const data = await res.json();
@@ -815,7 +849,7 @@ applyRootBtn.addEventListener('click', async () => {
 // ============================================================
 async function loadModels() {
   try {
-    const data = await fetch('/api/models').then(r => r.json());
+    const data = await apiFetch('/api/models').then(r => r.json());
     if (!data.ok || !modelSelect) return;
     modelSelect.innerHTML = '';
     const current = localStorage.getItem('codapp_model') || '';
@@ -838,9 +872,8 @@ applyModelBtn?.addEventListener('click', () => {
   const model = modelSelect?.value;
   if (!model) return;
   localStorage.setItem('codapp_model', model);
-  fetch('/api/set-model', {
+  apiFetch('/api/set-model', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ model }),
   }).catch(() => {});
   state.conversationHistory = []; // reset contexte
@@ -887,6 +920,32 @@ userInput.addEventListener('keydown', e => {
 function autoResize() {
   userInput.style.height = 'auto';
   userInput.style.height = Math.min(userInput.scrollHeight, 160) + 'px';
+}
+
+// ============================================================
+// Auth UI — affichage utilisateur + déconnexion
+// ============================================================
+const topbarUser = $('topbar-user');
+const logoutBtn  = $('logout-btn');
+
+if (topbarUser) {
+  const username = localStorage.getItem('codapp_username');
+  if (username) topbarUser.textContent = `@${username}`;
+}
+
+if (logoutBtn) {
+  logoutBtn.addEventListener('click', async () => {
+    const token = localStorage.getItem('codapp_auth_token');
+    try {
+      await fetch('/auth/logout', {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${token}` },
+      });
+    } catch { /* ignore */ }
+    localStorage.removeItem('codapp_auth_token');
+    localStorage.removeItem('codapp_username');
+    window.location.href = '/login.html';
+  });
 }
 
 // ============================================================

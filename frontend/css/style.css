@@ -836,6 +836,17 @@ pre[class*="language-"], code[class*="language-"] {
   margin-bottom: 8px;
 }
 
+/* ── Topbar user badge ── */
+.topbar-user {
+  font-size: 12px;
+  color: var(--text-secondary);
+  background: var(--bg-muted);
+  border-radius: 20px;
+  padding: 3px 10px;
+  font-family: var(--font-mono);
+  letter-spacing: -0.2px;
+}
+
 /* ============================================================
    RESPONSIVE
    ============================================================ */
