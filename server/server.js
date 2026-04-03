@@ -6,8 +6,11 @@ import { dirname, join, resolve } from 'path';
 import { readdir, stat } from 'fs/promises';
 import { Orchestrator } from '../core/orchestrator.js';
 import { AgentLoop } from '../core/agentLoop.js';
-import { resolveApiKey } from '../core/configManager.js';
+import { resolveApiKey, loadDotEnv } from '../core/configManager.js';
 import { isOllama } from '../core/modelProfiles.js';
+
+// Charger le .env dès le démarrage (avant tout appel LLM)
+loadDotEnv(process.cwd());
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const FRONTEND_DIR = join(__dirname, '..', 'frontend');
@@ -54,7 +57,7 @@ app.post('/api/command', async (req, res) => {
   broadcast(wss, { type: 'thinking', command, args });
 
   try {
-    const apiKey = await resolveApiKey();
+    const apiKey = await resolveApiKey(root);
     if (apiKey) process.env.MISTRAL_API_KEY = apiKey;
 
     const orch = await getOrchestrator(root, { autoConfirm: true });
@@ -186,7 +189,7 @@ app.post('/api/stream', async (req, res) => {
   res.flushHeaders();
 
   try {
-    const apiKey = await resolveApiKey();
+    const apiKey = await resolveApiKey(root);
     if (apiKey) process.env.MISTRAL_API_KEY = apiKey;
 
     const orch = await getOrchestrator(root, { autoConfirm: true });
@@ -216,7 +219,7 @@ app.post('/api/agent', async (req, res) => {
   // Exécution asynchrone avec events WS
   (async () => {
     try {
-      const apiKey = await resolveApiKey();
+      const apiKey = await resolveApiKey(root);
       if (apiKey) process.env.MISTRAL_API_KEY = apiKey;
 
       const orch = await getOrchestrator(root, { autoConfirm: true });

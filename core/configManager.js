@@ -1,6 +1,6 @@
 import { readFile, writeFile, mkdir } from 'fs/promises';
+import { readFileSync, existsSync } from 'fs';
 import { join } from 'path';
-import { existsSync } from 'fs';
 import { homedir } from 'os';
 
 // Fichier de config global : ~/.codapp/config.json
@@ -9,11 +9,12 @@ const GLOBAL_CONFIG_FILE = join(GLOBAL_CONFIG_DIR, 'config.json');
 
 // Charge le .env du projet courant (sans dependance externe)
 function loadDotEnv(projectRoot) {
-  const envFile = join(projectRoot, '.env');
+  const root = projectRoot || process.cwd();
+  const envFile = join(root, '.env');
   if (!existsSync(envFile)) return;
 
   try {
-    const content = require('fs').readFileSync(envFile, 'utf-8');
+    const content = readFileSync(envFile, 'utf-8');
     for (const line of content.split('\n')) {
       const trimmed = line.trim();
       if (!trimmed || trimmed.startsWith('#')) continue;
